@@ -187,6 +187,11 @@ class BelyMonopolyGame extends FlameGame
 
     // Check center dice tap
     if (_diceComponent.boardHitRect.contains(worldPoint)) {
+      if (viewModel.phase == TurnPhase.determiningOrder &&
+          viewModel.canControlRollOffTurn) {
+        viewModel.rollForTurnOrder();
+        return;
+      }
       final canRoll = viewModel.phase == TurnPhase.waitingForRoll &&
           viewModel.canControlCurrentTurn;
       if (canRoll) {

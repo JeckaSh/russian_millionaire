@@ -18,7 +18,7 @@ void main() {
     'Nintendo Switch Monopoly Mechanics — Auctions, Trading & City Pool',
     () {
       test('declining purchase opens live auction, supports bidding increments, and awards monopoly bonus', () async {
-        final vm = GameViewModel(random: Random(12), enableAnimations: false);
+        final vm = GameViewModel(random: Random(12), enableAnimations: false, enableTurnOrderRollOff: false);
         addTearDown(vm.dispose);
 
         await vm.startNewGame(const <PlayerConfig>[
@@ -68,7 +68,7 @@ void main() {
       });
 
       test('AI opponent bids strategically in live auctions', () async {
-        final vm = GameViewModel(random: Random(21), enableAnimations: false);
+        final vm = GameViewModel(random: Random(21), enableAnimations: false, enableTurnOrderRollOff: false);
         addTearDown(vm.dispose);
 
         await vm.startNewGame(const <PlayerConfig>[
@@ -101,7 +101,7 @@ void main() {
       });
 
       test('player-to-player trading exchanges properties + cash and forbids trading improved districts', () async {
-        final vm = GameViewModel(random: Random(31), enableAnimations: false);
+        final vm = GameViewModel(random: Random(31), enableAnimations: false, enableTurnOrderRollOff: false);
         addTearDown(vm.dispose);
 
         await vm.startNewGame(const <PlayerConfig>[
@@ -167,7 +167,7 @@ void main() {
       });
 
       test('AI trade evaluator declines unfair monopoly giveaways and accepts fair deals', () async {
-        final vm = GameViewModel(random: Random(44), enableAnimations: false);
+        final vm = GameViewModel(random: Random(44), enableAnimations: false, enableTurnOrderRollOff: false);
         addTearDown(vm.dispose);
 
         await vm.startNewGame(const <PlayerConfig>[
@@ -228,7 +228,7 @@ void main() {
       });
 
       test('city building pool tracks 32 branches and 12 business centers and frees 4 branches on upgrade', () async {
-        final vm = GameViewModel(random: Random(51), enableAnimations: false);
+        final vm = GameViewModel(random: Random(51), enableAnimations: false, enableTurnOrderRollOff: false);
         addTearDown(vm.dispose);
 
         await vm.startNewGame(const <PlayerConfig>[
@@ -287,11 +287,11 @@ void main() {
           final hub = InMemoryRoomTransportHub();
           final hostVm = GameViewModel(
             random: Random(71),
-            enableAnimations: false,
+            enableAnimations: false, enableTurnOrderRollOff: false,
           );
           final guestVm = GameViewModel(
             random: Random(72),
-            enableAnimations: false,
+            enableAnimations: false, enableTurnOrderRollOff: false,
           );
 
           final hostMp = MultiplayerService(

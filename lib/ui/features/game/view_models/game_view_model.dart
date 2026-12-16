@@ -24,6 +24,7 @@ enum TurnPhase {
   resolvingDebt,
   readyToEndTurn,
   gameOver,
+  determiningOrder,
 }
 
 class GameViewModel extends ChangeNotifier {
@@ -32,6 +33,7 @@ class GameViewModel extends ChangeNotifier {
     GameStorageService? storageService,
     Random? random,
     this.enableAnimations = true,
+    this.enableTurnOrderRollOff = true,
     this.multiplayerInactivityTimeout = const Duration(seconds: 60),
   })  : _boardRepository = boardRepository ?? const BelyBoardRepository(),
         _storageService = storageService ?? GameStorageService(),
@@ -41,6 +43,7 @@ class GameViewModel extends ChangeNotifier {
   final GameStorageService _storageService;
   final Random _random;
   final bool enableAnimations;
+  final bool enableTurnOrderRollOff;
   final Duration multiplayerInactivityTimeout;
 
   List<BoardTile> get tiles => BelyBoardRepository.tiles;
@@ -89,6 +92,9 @@ class GameViewModel extends ChangeNotifier {
   TradeOffer? _activeTradeOffer;
   TradeOffer? get activeTradeOffer => _activeTradeOffer;
   TurnPhase _phaseBeforeTrade = TurnPhase.waitingForRoll;
+
+  TurnOrderRollOffState? _rollOffState;
+  TurnOrderRollOffState? get rollOffState => _rollOffState;
 
   ConsoleBannerEvent? _latestBanner;
   ConsoleBannerEvent? get latestBanner => _latestBanner;
@@ -145,6 +151,19 @@ class GameViewModel extends ChangeNotifier {
 
   Player? get activeAuctionBidder =>
       playerById(_auctionState?.currentBidderId);
+
+  Player? get activeRollOffPlayer =>
+      playerById(_rollOffState?.activeRollerId);
+
+  bool get canControlRollOffTurn {
+    if (_phase != TurnPhase.determiningOrder) return false;
+    final st = _rollOffState;
+    if (st == null || st.isRolling || st.isComplete) return false;
+    final roller = activeRollOffPlayer;
+    if (roller == null || roller.isBot || roller.isBankrupt) return false;
+    if (!_isMultiplayer) return true;
+    return roller.id == _localPlayerId;
+  }
 
   bool get canControlAuctionTurn {
     if (_phase != TurnPhase.auction) return false;
@@ -218,6 +237,10 @@ class GameViewModel extends ChangeNotifier {
         candidate = activeAuctionBidder;
       case TurnPhase.awaitingTradeResponse:
         candidate = playerById(_activeTradeOffer?.recipientId);
+      case TurnPhase.determiningOrder:
+        final st = _rollOffState;
+        if (st == null || st.isRolling || st.isComplete) return null;
+        candidate = activeRollOffPlayer;
       case TurnPhase.waitingForRoll:
       case TurnPhase.awaitingBuyDecision:
       case TurnPhase.showingEventCard:
@@ -306,7 +329,10 @@ class GameViewModel extends ChangeNotifier {
     return total;
   }
 
-  Future<void> startNewGame(List<PlayerConfig> configs) async {
+  Future<void> startNewGame(
+    List<PlayerConfig> configs, {
+    bool? determineOrderByDice,
+  }) async {
     _clearMultiplayerBindings();
     _sessionGeneration++;
     _players = <Player>[
@@ -348,6 +374,7 @@ class GameViewModel extends ChangeNotifier {
     _activeEventCard = null;
     _auctionState = null;
     _activeTradeOffer = null;
+    _rollOffState = null;
     _latestBanner = null;
     _bannerSeq = 0;
     _lastBotTradeTurnByPlayer.clear();
@@ -356,6 +383,14 @@ class GameViewModel extends ChangeNotifier {
     _selectedTileIndex = 0;
     _turnNumber = 1;
     _chronicle.clear();
+
+    final shouldRollOff =
+        (determineOrderByDice ?? enableTurnOrderRollOff) && _players.length >= 2;
+    if (shouldRollOff) {
+      _beginTurnOrderRollOff(isOnlineRoom: false);
+      return;
+    }
+
     _recordEvent(
       category: ChronicleCategory.system,
       title: 'Начало партии в городе Белый',
@@ -414,6 +449,7 @@ class GameViewModel extends ChangeNotifier {
       _activeEventCard = null;
       _auctionState = null;
       _activeTradeOffer = null;
+      _rollOffState = null;
       _latestBanner = null;
       _pendingCreditorId = null;
       _winner = null;
@@ -446,6 +482,7 @@ class GameViewModel extends ChangeNotifier {
               restoredPhase == TurnPhase.auction ||
               restoredPhase == TurnPhase.awaitingTradeResponse ||
               restoredPhase == TurnPhase.showingEventCard ||
+              restoredPhase == TurnPhase.determiningOrder ||
               restoredPhase == TurnPhase.setup ||
               restoredPhase == TurnPhase.gameOver)
           ? TurnPhase.waitingForRoll
@@ -469,6 +506,7 @@ class GameViewModel extends ChangeNotifier {
     _activeEventCard = null;
     _auctionState = null;
     _activeTradeOffer = null;
+    _rollOffState = null;
     _latestBanner = null;
     _hasSavedSession = await _storageService.hasSavedGame();
     _safeNotify();
@@ -494,6 +532,7 @@ class GameViewModel extends ChangeNotifier {
     required String localPlayerId,
     required void Function(Map<String, dynamic> snapshot) onBroadcastSnapshot,
     void Function(String playerId)? onPlayerInactivityTimeout,
+    bool? determineOrderByDice,
   }) async {
     _cancelInactivityTimer();
     _sessionGeneration++;
@@ -547,6 +586,7 @@ class GameViewModel extends ChangeNotifier {
     _activeEventCard = null;
     _auctionState = null;
     _activeTradeOffer = null;
+    _rollOffState = null;
     _latestBanner = null;
     _bannerSeq = 0;
     _lastBotTradeTurnByPlayer.clear();
@@ -555,6 +595,14 @@ class GameViewModel extends ChangeNotifier {
     _selectedTileIndex = 0;
     _turnNumber = 1;
     _chronicle.clear();
+
+    final shouldRollOff =
+        (determineOrderByDice ?? enableTurnOrderRollOff) && _players.length >= 2;
+    if (shouldRollOff) {
+      _beginTurnOrderRollOff(isOnlineRoom: true);
+      return;
+    }
+
     _recordEvent(
       category: ChronicleCategory.system,
       title: 'Сетевая партия открыта (комната $roomCode)',
@@ -566,6 +614,315 @@ class GameViewModel extends ChangeNotifier {
 
     _safeNotify();
     _scheduleBotIfNeeded();
+  }
+
+  void _beginTurnOrderRollOff({required bool isOnlineRoom}) {
+    final allIds = _players.map((p) => p.id).toList(growable: false);
+    _rollOffState = TurnOrderRollOffState(
+      round: 1,
+      pendingRollerIds: allIds,
+    );
+    _currentPlayerIndex = 0;
+    _phase = TurnPhase.determiningOrder;
+
+    _emitBanner(
+      tag: 'ЖЕРЕБЬЁВКА ХОДОВ',
+      title: 'Определяем очерёдность!',
+      subtitle: 'Каждый игрок бросает кубики — у кого больше, тот ходит раньше',
+      tone: ConsoleBannerTone.info,
+    );
+
+    _recordEvent(
+      category: ChronicleCategory.system,
+      title: isOnlineRoom
+          ? 'Сетевая партия (комната $_roomCode): жеребьёвка ходов'
+          : 'Начало партии: жеребьёвка очерёдности ходов',
+      details:
+          'Участников: ${_players.length} (капитал по 1500 млн). Каждый игрок бросает кубики, чтобы распределить места с 1-го по ${_players.length}-е.',
+      tileIndex: 0,
+    );
+
+    _safeNotify();
+    _scheduleBotRollOffIfNeeded();
+  }
+
+  /// Rolls the dice for the active player during the initial turn-order roll-off.
+  Future<void> rollForTurnOrder({int? forcedDie1, int? forcedDie2}) async {
+    if (_isMultiplayer && !_isMultiplayerHost) {
+      if (!canControlRollOffTurn) return;
+      _onSendRemoteAction?.call(const RemotePlayerAction(type: 'roll_order'));
+      return;
+    }
+
+    final st = _rollOffState;
+    if (_phase != TurnPhase.determiningOrder ||
+        st == null ||
+        st.isRolling ||
+        st.isComplete) {
+      return;
+    }
+    final roller = activeRollOffPlayer;
+    if (roller == null) return;
+
+    final gen = _sessionGeneration;
+    final rollerIdx = _players.indexWhere((p) => p.id == roller.id);
+    if (rollerIdx != -1) {
+      _currentPlayerIndex = rollerIdx;
+    }
+    _rollOffState = st.copyWith(isRolling: true);
+    _safeNotify();
+
+    if (enableAnimations) {
+      for (var i = 0; i < 5; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 75));
+        if (!_isValidSession(gen) || _phase != TurnPhase.determiningOrder) {
+          return;
+        }
+        _die1 = _random.nextInt(6) + 1;
+        _die2 = _random.nextInt(6) + 1;
+        _safeNotify();
+      }
+    }
+
+    _die1 = forcedDie1 ?? (_random.nextInt(6) + 1);
+    _die2 = forcedDie2 ?? (_random.nextInt(6) + 1);
+    final total = _die1 + _die2;
+
+    final currentSt = _rollOffState;
+    if (!_isValidSession(gen) ||
+        _phase != TurnPhase.determiningOrder ||
+        currentSt == null) {
+      return;
+    }
+
+    final updatedRolls = <String, List<int>>{
+      for (final entry in currentSt.rollsByPlayer.entries)
+        entry.key: List<int>.of(entry.value),
+    };
+    updatedRolls[roller.id] = <int>[
+      ...(updatedRolls[roller.id] ?? const <int>[]),
+      total,
+    ];
+
+    final updatedDiceText = Map<String, String>.of(
+      currentSt.lastDiceTextByPlayer,
+    )..[roller.id] = '$_die1 + $_die2 = $total';
+
+    final nextPending = currentSt.pendingRollerIds.skip(1).toList();
+
+    _recordEvent(
+      actor: roller,
+      category: ChronicleCategory.move,
+      title:
+          'Жеребьёвка${currentSt.round > 1 ? " (переброс)" : ""}: ${roller.name} — $total',
+      details: currentSt.round > 1
+          ? 'Дополнительный бросок на разделение ничьей: $_die1 + $_die2 = $total.'
+          : 'Бросок на очерёдность хода: $_die1 + $_die2 = $total.',
+      tileIndex: 0,
+    );
+
+    if (nextPending.isNotEmpty) {
+      final nextRollerIdx =
+          _players.indexWhere((p) => p.id == nextPending.first);
+      if (nextRollerIdx != -1) {
+        _currentPlayerIndex = nextRollerIdx;
+      }
+      _rollOffState = currentSt.copyWith(
+        isRolling: false,
+        pendingRollerIds: nextPending,
+        rollsByPlayer: updatedRolls,
+        lastDiceTextByPlayer: updatedDiceText,
+      );
+      _safeNotify();
+
+      if (enableAnimations) {
+        await Future<void>.delayed(const Duration(milliseconds: 260));
+        if (!_isValidSession(gen) || _phase != TurnPhase.determiningOrder) {
+          return;
+        }
+      }
+      _scheduleBotRollOffIfNeeded();
+      return;
+    }
+
+    // All players scheduled in this round have rolled — check for ties!
+    final tiedIds = _findTiedPlayerIds(updatedRolls);
+    if (tiedIds.isNotEmpty && currentSt.round < 3) {
+      final tiedNames = tiedIds
+          .map((id) => playerById(id)?.name ?? '')
+          .where((n) => n.isNotEmpty)
+          .join(', ');
+      final nextRound = currentSt.round + 1;
+      final firstTiedIdx = _players.indexWhere((p) => p.id == tiedIds.first);
+      if (firstTiedIdx != -1) {
+        _currentPlayerIndex = firstTiedIdx;
+      }
+
+      _rollOffState = currentSt.copyWith(
+        round: nextRound,
+        isRolling: false,
+        pendingRollerIds: tiedIds,
+        rollsByPlayer: updatedRolls,
+        lastDiceTextByPlayer: updatedDiceText,
+      );
+
+      _emitBanner(
+        tag: 'НИЧЬЯ НА ЖЕРЕБЬЁВКЕ!',
+        title: 'Переброс за место (раунд $nextRound)',
+        subtitle: 'Участники: $tiedNames',
+        tone: ConsoleBannerTone.auction,
+      );
+
+      _recordEvent(
+        category: ChronicleCategory.system,
+        title: 'Ничья на жеребьёвке — дополнительный бросок',
+        details:
+            'Одинаковый результат у участников: $tiedNames. Проводится переброс для определения точного места в очереди.',
+        tileIndex: 0,
+      );
+
+      _safeNotify();
+      if (enableAnimations) {
+        await Future<void>.delayed(const Duration(milliseconds: 350));
+        if (!_isValidSession(gen) || _phase != TurnPhase.determiningOrder) {
+          return;
+        }
+      }
+      _scheduleBotRollOffIfNeeded();
+      return;
+    }
+
+    // Finalize player turn order from 1st to Nth!
+    final originalSeatById = <String, int>{
+      for (var i = 0; i < _players.length; i++) _players[i].id: i,
+    };
+    final sortedPlayers = List<Player>.of(_players)
+      ..sort((a, b) {
+        final cmp = _compareRollHistoriesDesc(
+          updatedRolls[a.id] ?? const <int>[],
+          updatedRolls[b.id] ?? const <int>[],
+        );
+        if (cmp != 0) return cmp;
+        return (originalSeatById[a.id] ?? 0)
+            .compareTo(originalSeatById[b.id] ?? 0);
+      });
+
+    final finalIds = sortedPlayers.map((p) => p.id).toList(growable: false);
+    _players = sortedPlayers;
+    _currentPlayerIndex = 0;
+
+    _rollOffState = currentSt.copyWith(
+      isRolling: false,
+      pendingRollerIds: const <String>[],
+      rollsByPlayer: updatedRolls,
+      lastDiceTextByPlayer: updatedDiceText,
+      finalOrderIds: finalIds,
+    );
+
+    final compactOrder = <String>[
+      for (var i = 0; i < _players.length; i++)
+        '${i + 1}. ${_players[i].name}',
+    ].join(' • ');
+
+    final detailedOrder = <String>[
+      for (var i = 0; i < _players.length; i++)
+        '${i + 1}-й: ${_players[i].name} (${(updatedRolls[_players[i].id] ?? const <int>[]).join(" → ")})',
+    ].join(', ');
+
+    _emitBanner(
+      tag: 'ОЧЕРЁДНОСТЬ ХОДОВ',
+      title: '1-м ходит ${_players.first.name}!',
+      subtitle: compactOrder,
+      tone: ConsoleBannerTone.monopoly,
+    );
+
+    _recordEvent(
+      actor: _players.first,
+      category: ChronicleCategory.system,
+      title: 'Очерёдность определена: 1-м ходит ${_players.first.name}',
+      details: 'Итоги жеребьёвки: $detailedOrder.',
+      tileIndex: 0,
+    );
+
+    _safeNotify();
+
+    if (enableAnimations) {
+      await Future<void>.delayed(const Duration(milliseconds: 1450));
+      if (!_isValidSession(gen) || _phase != TurnPhase.determiningOrder) {
+        return;
+      }
+    }
+
+    _rollOffState = null;
+    _currentPlayerIndex = 0;
+    _phase = TurnPhase.waitingForRoll;
+    await _persistState();
+    _safeNotify();
+    _scheduleBotIfNeeded();
+  }
+
+  List<String> _findTiedPlayerIds(Map<String, List<int>> rollsByPlayer) {
+    final buckets = <String, List<String>>{};
+    for (final p in _players) {
+      if (p.isBankrupt) continue;
+      final hist = rollsByPlayer[p.id] ?? const <int>[];
+      final signature = hist.join(',');
+      (buckets[signature] ??= <String>[]).add(p.id);
+    }
+    final tiedSet = <String>{};
+    for (final group in buckets.values) {
+      if (group.length >= 2) {
+        tiedSet.addAll(group);
+      }
+    }
+    return _players
+        .where((p) => tiedSet.contains(p.id))
+        .map((p) => p.id)
+        .toList(growable: false);
+  }
+
+  int _compareRollHistoriesDesc(List<int> a, List<int> b) {
+    final len = min(a.length, b.length);
+    for (var i = 0; i < len; i++) {
+      if (a[i] != b[i]) {
+        return b[i].compareTo(a[i]);
+      }
+    }
+    return b.length.compareTo(a.length);
+  }
+
+  void _scheduleBotRollOffIfNeeded() {
+    final st = _rollOffState;
+    if (_phase != TurnPhase.determiningOrder ||
+        st == null ||
+        st.isRolling ||
+        st.isComplete) {
+      return;
+    }
+    final roller = activeRollOffPlayer;
+    if (roller == null || !roller.isBot || roller.isBankrupt) return;
+
+    final gen = _sessionGeneration;
+    final expectedRollerId = roller.id;
+    final expectedRound = st.round;
+
+    Future<void>(() async {
+      if (enableAnimations) {
+        await Future<void>.delayed(const Duration(milliseconds: 520));
+      }
+      if (!_isValidSession(gen) || _phase != TurnPhase.determiningOrder) return;
+      final live = _rollOffState;
+      if (live == null ||
+          live.isRolling ||
+          live.isComplete ||
+          live.activeRollerId != expectedRollerId ||
+          live.round != expectedRound) {
+        return;
+      }
+      final bot = playerById(expectedRollerId);
+      if (bot == null || !bot.isBot || bot.isBankrupt) return;
+      await rollForTurnOrder();
+    });
   }
 
   void configureMultiplayerClient({
@@ -636,6 +993,7 @@ class GameViewModel extends ChangeNotifier {
       'activeEventCardId': _activeEventCard?.id,
       'auction': _auctionState?.toJson(),
       'tradeOffer': _activeTradeOffer?.toJson(),
+      'rollOff': _rollOffState?.toJson(),
       'phaseBeforeTrade': _phaseBeforeTrade.index,
       'banner': _latestBanner?.toJson(),
       'pendingCreditorId': _pendingCreditorId,
@@ -708,6 +1066,11 @@ class GameViewModel extends ChangeNotifier {
 
     final rawTrade = snapshot['tradeOffer'] as Map<String, dynamic>?;
     _activeTradeOffer = rawTrade != null ? TradeOffer.fromJson(rawTrade) : null;
+
+    final rawRollOff = snapshot['rollOff'] as Map<String, dynamic>?;
+    _rollOffState = rawRollOff != null
+        ? TurnOrderRollOffState.fromJson(rawRollOff)
+        : null;
 
     final beforeTradeIdx = (snapshot['phaseBeforeTrade'] as int?) ??
         TurnPhase.waitingForRoll.index;
@@ -798,6 +1161,12 @@ class GameViewModel extends ChangeNotifier {
     recordPlayerActivity(playerId);
 
     switch (action.type) {
+      case 'roll_order':
+        if (_phase == TurnPhase.determiningOrder &&
+            _rollOffState?.activeRollerId == playerId) {
+          await rollForTurnOrder();
+        }
+        return;
       case 'auction_bid':
         if (_phase == TurnPhase.auction &&
             _auctionState?.currentBidderId == playerId) {
@@ -929,6 +1298,10 @@ class GameViewModel extends ChangeNotifier {
   }
 
   void _resumeBotControlIfNeeded() {
+    if (_phase == TurnPhase.determiningOrder) {
+      _scheduleBotRollOffIfNeeded();
+      return;
+    }
     if (_phase == TurnPhase.auction) {
       final bidder = activeAuctionBidder;
       if (bidder != null && bidder.isBot) {
@@ -3344,7 +3717,11 @@ class GameViewModel extends ChangeNotifier {
 
   Future<void> _persistState() async {
     if (_isMultiplayer) return;
-    if (_phase == TurnPhase.setup || _phase == TurnPhase.gameOver) return;
+    if (_phase == TurnPhase.setup ||
+        _phase == TurnPhase.determiningOrder ||
+        _phase == TurnPhase.gameOver) {
+      return;
+    }
     final payload = <String, dynamic>{
       'players': _players.map((p) => p.toJson()).toList(),
       'properties': _properties.values.map((p) => p.toJson()).toList(),
@@ -3456,7 +3833,7 @@ class GameViewModel extends ChangeNotifier {
       return;
     }
     final key =
-        '${awaited.id}|${_phase.index}|$_turnNumber|${awaited.cash}|${awaited.jailFreeCards}|$usedCityBranches|$usedCityCenters|${_auctionState?.currentBid ?? -1}|${_auctionState?.passedIds.length ?? 0}|${_activeTradeOffer?.proposerId ?? ""}';
+        '${awaited.id}|${_phase.index}|$_turnNumber|${awaited.cash}|${awaited.jailFreeCards}|$usedCityBranches|$usedCityCenters|${_auctionState?.currentBid ?? -1}|${_auctionState?.passedIds.length ?? 0}|${_activeTradeOffer?.proposerId ?? ""}|${_rollOffState?.round ?? 0}|${_rollOffState?.activeRollerId ?? ""}';
     if (key != _trackedAwaitedKey) {
       _trackedAwaitedKey = key;
       _armHostInactivityDeadline();

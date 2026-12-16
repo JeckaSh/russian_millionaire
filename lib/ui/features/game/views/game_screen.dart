@@ -23,6 +23,7 @@ import 'settings_view.dart';
 import 'setup_lobby_view.dart';
 import 'tile_details_sheet.dart';
 import 'trade_sheet.dart';
+import 'turn_order_overlay.dart';
 
 enum _MenuSection {
   mainMenu,
@@ -195,6 +196,11 @@ class _GameScreenState extends State<GameScreen> {
                     widget.viewModel.activeEventCard!,
                   ),
                 ),
+              if (widget.viewModel.phase == TurnPhase.determiningOrder &&
+                  widget.viewModel.rollOffState != null)
+                Positioned.fill(
+                  child: TurnOrderOverlayCard(viewModel: widget.viewModel),
+                ),
               if (widget.viewModel.phase == TurnPhase.auction &&
                   widget.viewModel.auctionState != null)
                 Positioned.fill(
@@ -243,6 +249,11 @@ class _GameScreenState extends State<GameScreen> {
                   child: _buildEventCardOverlay(
                     widget.viewModel.activeEventCard!,
                   ),
+                ),
+              if (widget.viewModel.phase == TurnPhase.determiningOrder &&
+                  widget.viewModel.rollOffState != null)
+                Positioned.fill(
+                  child: TurnOrderOverlayCard(viewModel: widget.viewModel),
                 ),
               if (widget.viewModel.phase == TurnPhase.auction &&
                   widget.viewModel.auctionState != null)
@@ -679,6 +690,28 @@ class _GameScreenState extends State<GameScreen> {
                       Row(
                         mainAxisSize: MainAxisSize.min,
                         children: <Widget>[
+                          if (widget.viewModel.phase !=
+                              TurnPhase.determiningOrder) ...<Widget>[
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 4.5,
+                                vertical: 0.5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Colors.white10,
+                                borderRadius: BorderRadius.circular(5),
+                              ),
+                              child: Text(
+                                '#${index + 1}',
+                                style: const TextStyle(
+                                  fontSize: 9.5,
+                                  fontWeight: FontWeight.w900,
+                                  color: AppTheme.goldLight,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                          ],
                           Text(
                             widget.viewModel.isMultiplayer &&
                                     player.id == widget.viewModel.localPlayerId
@@ -765,9 +798,10 @@ class _GameScreenState extends State<GameScreen> {
     final activeId = widget.viewModel.currentPlayer?.id;
     return Column(
       children: <Widget>[
-        for (final player in widget.viewModel.players)
+        for (var idx = 0; idx < widget.viewModel.players.length; idx++)
           Builder(
             builder: (context) {
+              final player = widget.viewModel.players[idx];
               final isActive = player.id == activeId;
               final ownedCount =
                   widget.viewModel.ownedPropertiesOf(player.id).length;
@@ -811,6 +845,28 @@ class _GameScreenState extends State<GameScreen> {
                   ),
                   title: Row(
                     children: <Widget>[
+                      if (widget.viewModel.phase !=
+                          TurnPhase.determiningOrder) ...<Widget>[
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 5.5,
+                            vertical: 1,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.white10,
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            '${idx + 1}-й',
+                            style: const TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w900,
+                              color: AppTheme.goldLight,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                      ],
                       Flexible(
                         child: Text(
                           widget.viewModel.isMultiplayer &&
@@ -1095,6 +1151,7 @@ class _GameScreenState extends State<GameScreen> {
       TurnPhase.showingEventCard => 'Событие города',
       TurnPhase.resolvingDebt => 'Погашение долга',
       TurnPhase.readyToEndTurn => 'Управление активами',
+      TurnPhase.determiningOrder => 'Жеребьёвка очерёдности',
       TurnPhase.setup || TurnPhase.gameOver => '',
     };
 
@@ -1251,6 +1308,48 @@ class _GameScreenState extends State<GameScreen> {
     final vm = widget.viewModel;
     final actor = vm.currentPlayer;
     if (actor == null) return const SizedBox.shrink();
+
+    if (vm.phase == TurnPhase.determiningOrder) {
+      final roller = vm.activeRollOffPlayer;
+      final myRollOff = vm.canControlRollOffTurn;
+      final completed = vm.rollOffState?.isComplete ?? false;
+      return Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+        decoration: BoxDecoration(
+          color: AppTheme.surfaceElevated,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: myRollOff ? AppTheme.gold : Colors.white12,
+          ),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: <Widget>[
+            Icon(
+              completed ? Icons.emoji_events_rounded : Icons.casino_rounded,
+              size: 18,
+              color: completed ? AppTheme.amberLight : AppTheme.goldLight,
+            ),
+            const SizedBox(width: 10),
+            Flexible(
+              child: Text(
+                completed
+                    ? 'Очерёдность ходов определена!'
+                    : (myRollOff
+                        ? 'Жеребьёвка: нажмите кнопку броска на экране'
+                        : 'Жеребьёвка ходов • бросает ${roller?.name ?? "..."}'),
+                style: const TextStyle(fontWeight: FontWeight.w800),
+              ),
+            ),
+            if (vm.isMultiplayer && vm.turnRemainingSeconds != null) ...<Widget>[
+              const SizedBox(width: 8),
+              _buildInactivityCountdownPill(vm.turnRemainingSeconds!),
+            ],
+          ],
+        ),
+      );
+    }
 
     if (vm.phase == TurnPhase.auction) {
       final bidder = vm.activeAuctionBidder;
@@ -1655,6 +1754,7 @@ class _GameScreenState extends State<GameScreen> {
           ],
         );
 
+      case TurnPhase.determiningOrder:
       case TurnPhase.auction:
       case TurnPhase.awaitingTradeResponse:
       case TurnPhase.setup:

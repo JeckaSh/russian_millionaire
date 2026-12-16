@@ -56,6 +56,7 @@ void main() {
       vm = GameViewModel(
         random: Random(42),
         enableAnimations: false,
+        enableTurnOrderRollOff: false,
       );
       await vm.startNewGame(const <PlayerConfig>[
         PlayerConfig(
@@ -162,7 +163,11 @@ void main() {
 
     test('three consecutive doubles sends player to Police Department (tile 10)',
         () async {
-      final vm2 = GameViewModel(random: Random(7), enableAnimations: false);
+      final vm2 = GameViewModel(
+        random: Random(7),
+        enableAnimations: false,
+        enableTurnOrderRollOff: false,
+      );
       await vm2.startNewGame(const <PlayerConfig>[
         PlayerConfig(
           name: 'А',
@@ -194,6 +199,74 @@ void main() {
       expect(vm2.phase, equals(TurnPhase.readyToEndTurn));
       vm2.dispose();
     });
+
+    test(
+        'initial turn-order dice roll-off sorts 1st..Nth and resolves ties via tie-breaker round',
+        () async {
+      final rollVm = GameViewModel(
+        random: Random(15),
+        enableAnimations: false,
+        enableTurnOrderRollOff: true,
+      );
+      addTearDown(rollVm.dispose);
+
+      await rollVm.startNewGame(const <PlayerConfig>[
+        PlayerConfig(
+          name: 'Анна',
+          isBot: false,
+          colorValue: 0xFFE53935,
+          token: TokenKind.car,
+        ),
+        PlayerConfig(
+          name: 'Борис',
+          isBot: false,
+          colorValue: 0xFF1E88E5,
+          token: TokenKind.business,
+        ),
+        PlayerConfig(
+          name: 'Вера',
+          isBot: false,
+          colorValue: 0xFF43A047,
+          token: TokenKind.boat,
+        ),
+        PlayerConfig(
+          name: 'Глеб',
+          isBot: false,
+          colorValue: 0xFFFB8C00,
+          token: TokenKind.gadget,
+        ),
+      ]);
+
+      expect(rollVm.phase, equals(TurnPhase.determiningOrder));
+      expect(rollVm.rollOffState, isNotNull);
+      expect(rollVm.rollOffState!.round, equals(1));
+      expect(rollVm.activeRollOffPlayer!.name, equals('Анна'));
+
+      // Round 1 rolls: Анна=5, Борис=8, Вера=8 (tie for 2nd/3rd!), Глеб=11
+      await rollVm.rollForTurnOrder(forcedDie1: 2, forcedDie2: 3); // Анна: 5
+      await rollVm.rollForTurnOrder(forcedDie1: 4, forcedDie2: 4); // Борис: 8
+      await rollVm.rollForTurnOrder(forcedDie1: 5, forcedDie2: 3); // Вера: 8
+      await rollVm.rollForTurnOrder(forcedDie1: 6, forcedDie2: 5); // Глеб: 11
+
+      // Tie-breaker round 2 starts ONLY for Борис ('p_1') and Вера ('p_2')!
+      expect(rollVm.phase, equals(TurnPhase.determiningOrder));
+      expect(rollVm.rollOffState!.round, equals(2));
+      expect(
+        rollVm.rollOffState!.pendingRollerIds,
+        equals(const <String>['p_1', 'p_2']),
+      );
+
+      await rollVm.rollForTurnOrder(forcedDie1: 1, forcedDie2: 2); // Борис: 3
+      await rollVm.rollForTurnOrder(forcedDie1: 5, forcedDie2: 4); // Вера: 9
+
+      // Now turn order is finalized and match begins at waitingForRoll!
+      expect(rollVm.phase, equals(TurnPhase.waitingForRoll));
+      expect(
+        rollVm.players.map((p) => p.name).toList(),
+        equals(const <String>['Глеб', 'Вера', 'Борис', 'Анна']),
+      );
+      expect(rollVm.currentPlayer!.name, equals('Глеб'));
+    });
   });
 
   group('Online Multiplayer (6-digit room, max players, bots & sync)', () {
@@ -201,11 +274,21 @@ void main() {
         () async {
       final hub = InMemoryRoomTransportHub();
 
-      final hostVm = GameViewModel(random: Random(11), enableAnimations: false);
-      final guestVm =
-          GameViewModel(random: Random(22), enableAnimations: false);
-      final extraVm =
-          GameViewModel(random: Random(33), enableAnimations: false);
+      final hostVm = GameViewModel(
+        random: Random(11),
+        enableAnimations: false,
+        enableTurnOrderRollOff: false,
+      );
+      final guestVm = GameViewModel(
+        random: Random(22),
+        enableAnimations: false,
+        enableTurnOrderRollOff: false,
+      );
+      final extraVm = GameViewModel(
+        random: Random(33),
+        enableAnimations: false,
+        enableTurnOrderRollOff: false,
+      );
 
       final hostMp = MultiplayerService(
         transportFactory: hub.createTransport,
@@ -309,11 +392,13 @@ void main() {
       final hostVm = GameViewModel(
         random: Random(81),
         enableAnimations: false,
+        enableTurnOrderRollOff: false,
         multiplayerInactivityTimeout: const Duration(milliseconds: 140),
       );
       final guestVm = GameViewModel(
         random: Random(82),
         enableAnimations: false,
+        enableTurnOrderRollOff: false,
         multiplayerInactivityTimeout: const Duration(milliseconds: 140),
       );
 
@@ -371,11 +456,13 @@ void main() {
       final hostVm = GameViewModel(
         random: Random(91),
         enableAnimations: false,
+        enableTurnOrderRollOff: false,
         multiplayerInactivityTimeout: const Duration(milliseconds: 140),
       );
       final guestVm = GameViewModel(
         random: Random(92),
         enableAnimations: false,
+        enableTurnOrderRollOff: false,
         multiplayerInactivityTimeout: const Duration(seconds: 5),
       );
 
@@ -418,6 +505,68 @@ void main() {
       expect(guestVm.players[0].name, equals('Спящий Ведущий (ИИ)'));
       expect(guestVm.currentPlayer!.id, equals('p_1'));
       expect(guestVm.canControlCurrentTurn, isTrue);
+    });
+
+    test(
+        'online multiplayer synchronizes initial turn-order roll-off across Host, AI Bot, and Guest',
+        () async {
+      final hub = InMemoryRoomTransportHub();
+      final hostVm = GameViewModel(
+        random: Random(301),
+        enableAnimations: false,
+        enableTurnOrderRollOff: true,
+      );
+      final guestVm = GameViewModel(
+        random: Random(302),
+        enableAnimations: false,
+        enableTurnOrderRollOff: true,
+      );
+
+      final hostMp = MultiplayerService(
+        transportFactory: hub.createTransport,
+        random: Random(1301),
+      )..attachViewModel(hostVm);
+      final guestMp = MultiplayerService(
+        transportFactory: hub.createTransport,
+        random: Random(1302),
+      )..attachViewModel(guestVm);
+
+      addTearDown(() {
+        hostMp.dispose();
+        guestMp.dispose();
+        hostVm.dispose();
+        guestVm.dispose();
+      });
+
+      final code = await hostMp.createRoom(hostNickname: 'Хост');
+      hostMp.addBot();
+      expect(await guestMp.joinRoom(code: code!, nickname: 'Гость'), isTrue);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      expect(await hostMp.startMatch(), isTrue);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+
+      expect(hostVm.phase, equals(TurnPhase.determiningOrder));
+      expect(guestVm.phase, equals(TurnPhase.determiningOrder));
+
+      // Complete all roll-off rounds (including any random tie-breaks)
+      for (var step = 0;
+          step < 10 && hostVm.phase == TurnPhase.determiningOrder;
+          step++) {
+        if (hostVm.canControlRollOffTurn) {
+          await hostVm.rollForTurnOrder();
+        } else if (guestVm.canControlRollOffTurn) {
+          await guestVm.rollForTurnOrder();
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 35));
+      }
+
+      expect(hostVm.phase, equals(TurnPhase.waitingForRoll));
+      expect(guestVm.phase, equals(TurnPhase.waitingForRoll));
+      expect(
+        guestVm.players.map((p) => p.id).toList(),
+        equals(hostVm.players.map((p) => p.id).toList()),
+      );
     });
   });
 
@@ -519,6 +668,28 @@ void main() {
     await tester.pump(const Duration(milliseconds: 50));
 
     expect(find.textContaining('БЕЛЫЙ • #${mp.roomCode}'), findsOneWidget);
+
+    // 4. Match begins with Turn-Order Dice Roll-Off!
+    expect(find.text('ЖЕРЕБЬЁВКА ОЧЕРЁДНОСТИ ХОДОВ'), findsOneWidget);
+    expect(
+      find.text('Бросить на очерёдность (Бельский Инвестор)'),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.text('Бросить на очерёдность (Бельский Инвестор)'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+
+    // If a random tie occurred with the AI bot, roll once more to break it
+    while (vm.phase == TurnPhase.determiningOrder) {
+      if (vm.canControlRollOffTurn) {
+        await vm.rollForTurnOrder();
+      }
+      await tester.pump(const Duration(milliseconds: 60));
+    }
+
+    // If AI won 1st place in roll-off, it already plays its turn automatically in non-animated mode
+    await tester.pump(const Duration(milliseconds: 80));
     expect(find.text('Бросить кубики (Бельский Инвестор)'), findsOneWidget);
     expect(find.text('Сделка'), findsOneWidget);
     expect(find.text('Мои активы'), findsOneWidget);
@@ -593,5 +764,107 @@ void main() {
     expect(vm.players[2].isBot, isFalse);
     expect(vm.players[3].isBot, isTrue);
     expect(find.text('1500 млн'), findsWidgets);
+  });
+
+  testWidgets(
+      'trade builder displays clear itemized give/take bottom deal summary and completes trade',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final vm = GameViewModel(
+      random: Random(19),
+      enableAnimations: false,
+      enableTurnOrderRollOff: false,
+    );
+    addTearDown(vm.dispose);
+
+    await vm.startNewGame(const <PlayerConfig>[
+      PlayerConfig(
+        name: 'Алексей',
+        isBot: false,
+        colorValue: 0xFFE53935,
+        token: TokenKind.car,
+      ),
+      PlayerConfig(
+        name: 'Мария',
+        isBot: false,
+        colorValue: 0xFF1E88E5,
+        token: TokenKind.business,
+      ),
+    ]);
+
+    // Алексей buys tile 6 (Улица Смирнова, 100 млн), Мария buys tile 3 (Торопецкая улица, 60 млн)
+    await vm.rollDiceAndMove(forcedDie1: 2, forcedDie2: 4);
+    expect(vm.buyCurrentProperty(), isTrue);
+    vm.endTurn();
+
+    await vm.rollDiceAndMove(forcedDie1: 1, forcedDie2: 2);
+    expect(vm.buyCurrentProperty(), isTrue);
+    vm.endTurn();
+
+    await tester.pumpWidget(BelyMonopolyApp(viewModel: vm));
+    await tester.pump();
+
+    // Open Trade Builder Sheet during Алексей's turn
+    await tester.tap(find.text('Сделка'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
+    expect(find.text('Конструктор сделки'), findsOneWidget);
+    expect(find.text('1. Вы отдаёте'), findsOneWidget);
+    expect(find.text('2. Вы забираете'), findsOneWidget);
+    expect(find.text('ВЫ ОТДАЁТЕ'), findsOneWidget);
+    expect(find.text('ВЫ ЗАБИРАЕТЕ'), findsOneWidget);
+
+    // Select Улица Смирнова + 50 млн on "1. Вы отдаёте"
+    await tester.tap(find.text('+50 млн'));
+    await tester.pump();
+    await tester.tap(
+      find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.text('Улица Смирнова'),
+      ),
+    );
+    await tester.pump();
+
+    // Bottom summary shows exact property shortName chip ("ул. Смирнова") and total "150 млн"
+    expect(find.text('ул. Смирнова'), findsOneWidget);
+    expect(find.text('150 млн'), findsOneWidget);
+
+    // Switch to "2. Вы забираете" and pick Торопецкая улица (60 млн)
+    await tester.tap(find.text('2. Вы забираете'));
+    await tester.pump();
+    await tester.tap(
+      find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.text('Торопецкая улица'),
+      ),
+    );
+    await tester.pump();
+
+    // Bottom summary simultaneously shows both "ул. Смирнова" (give) and "ул. Торопецкая" (take)!
+    expect(find.text('ул. Смирнова'), findsOneWidget);
+    expect(find.text('ул. Торопецкая'), findsOneWidget);
+    expect(find.text('60 млн'), findsOneWidget);
+
+    // Submit trade offer -> IncomingTradeOverlayCard opens with clear recipient perspective
+    await tester.tap(find.text('Предложить сделку игроку Мария'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.text('ПРЕДЛОЖЕНИЕ СДЕЛКИ'), findsOneWidget);
+    expect(find.text('ВЫ ПОЛУЧИТЕ от Алексей:'), findsOneWidget);
+    expect(find.text('ВЫ ОТДАДИТЕ игроку Алексей:'), findsOneWidget);
+
+    await tester.tap(find.text('Подписать'));
+    await tester.pump();
+
+    expect(vm.propertyStateOf(3).ownerId, equals('p_0'));
+    expect(vm.propertyStateOf(6).ownerId, equals('p_1'));
   });
 }

@@ -178,3 +178,82 @@ class ConsoleBannerEvent {
         'tone': tone.index,
       };
 }
+
+class TurnOrderRollOffState {
+  const TurnOrderRollOffState({
+    this.round = 1,
+    required this.pendingRollerIds,
+    this.isRolling = false,
+    this.rollsByPlayer = const <String, List<int>>{},
+    this.lastDiceTextByPlayer = const <String, String>{},
+    this.finalOrderIds = const <String>[],
+  });
+
+  factory TurnOrderRollOffState.fromJson(Map<String, dynamic> json) {
+    final rawRolls =
+        json['rollsByPlayer'] as Map<String, dynamic>? ?? <String, dynamic>{};
+    final parsedRolls = <String, List<int>>{
+      for (final entry in rawRolls.entries)
+        entry.key: (entry.value as List<dynamic>? ?? <dynamic>[]).cast<int>(),
+    };
+
+    final rawDiceText = json['lastDiceTextByPlayer'] as Map<String, dynamic>? ??
+        <String, dynamic>{};
+    final parsedDiceText = <String, String>{
+      for (final entry in rawDiceText.entries)
+        entry.key: entry.value.toString(),
+    };
+
+    return TurnOrderRollOffState(
+      round: (json['round'] as int?) ?? 1,
+      pendingRollerIds:
+          (json['pendingRollerIds'] as List<dynamic>? ?? <dynamic>[])
+              .cast<String>(),
+      isRolling: (json['isRolling'] as bool?) ?? false,
+      rollsByPlayer: parsedRolls,
+      lastDiceTextByPlayer: parsedDiceText,
+      finalOrderIds:
+          (json['finalOrderIds'] as List<dynamic>? ?? <dynamic>[])
+              .cast<String>(),
+    );
+  }
+
+  final int round;
+  final List<String> pendingRollerIds;
+  final bool isRolling;
+  final Map<String, List<int>> rollsByPlayer;
+  final Map<String, String> lastDiceTextByPlayer;
+  final List<String> finalOrderIds;
+
+  String? get activeRollerId =>
+      pendingRollerIds.isEmpty ? null : pendingRollerIds.first;
+
+  bool get isComplete => finalOrderIds.isNotEmpty;
+
+  TurnOrderRollOffState copyWith({
+    int? round,
+    List<String>? pendingRollerIds,
+    bool? isRolling,
+    Map<String, List<int>>? rollsByPlayer,
+    Map<String, String>? lastDiceTextByPlayer,
+    List<String>? finalOrderIds,
+  }) {
+    return TurnOrderRollOffState(
+      round: round ?? this.round,
+      pendingRollerIds: pendingRollerIds ?? this.pendingRollerIds,
+      isRolling: isRolling ?? this.isRolling,
+      rollsByPlayer: rollsByPlayer ?? this.rollsByPlayer,
+      lastDiceTextByPlayer: lastDiceTextByPlayer ?? this.lastDiceTextByPlayer,
+      finalOrderIds: finalOrderIds ?? this.finalOrderIds,
+    );
+  }
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'round': round,
+        'pendingRollerIds': pendingRollerIds,
+        'isRolling': isRolling,
+        'rollsByPlayer': rollsByPlayer,
+        'lastDiceTextByPlayer': lastDiceTextByPlayer,
+        'finalOrderIds': finalOrderIds,
+      };
+}

@@ -34,9 +34,13 @@ class DicePairComponent extends PositionComponent {
 
   @override
   void render(Canvas canvas) {
-    final isRolling = viewModel.phase == TurnPhase.rolling;
-    final canHumanTapRoll = viewModel.phase == TurnPhase.waitingForRoll &&
-        viewModel.canControlCurrentTurn;
+    final isRolling = viewModel.phase == TurnPhase.rolling ||
+        (viewModel.phase == TurnPhase.determiningOrder &&
+            (viewModel.rollOffState?.isRolling ?? false));
+    final canHumanTapRoll = (viewModel.phase == TurnPhase.waitingForRoll &&
+            viewModel.canControlCurrentTurn) ||
+        (viewModel.phase == TurnPhase.determiningOrder &&
+            viewModel.canControlRollOffTurn);
 
     final trayRect = Rect.fromLTWH(0, 0, size.x, size.y);
     final trayRRect =
