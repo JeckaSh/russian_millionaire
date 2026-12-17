@@ -76,6 +76,7 @@ class TradeOffer {
     this.requestedCash = 0,
     this.offeredJailCards = 0,
     this.requestedJailCards = 0,
+    this.counterRound = 0,
   });
 
   factory TradeOffer.fromJson(Map<String, dynamic> json) {
@@ -92,6 +93,7 @@ class TradeOffer {
       requestedCash: (json['requestedCash'] as int?) ?? 0,
       offeredJailCards: (json['offeredJailCards'] as int?) ?? 0,
       requestedJailCards: (json['requestedJailCards'] as int?) ?? 0,
+      counterRound: (json['counterRound'] as int?) ?? 0,
     );
   }
 
@@ -103,6 +105,7 @@ class TradeOffer {
   final int requestedCash;
   final int offeredJailCards;
   final int requestedJailCards;
+  final int counterRound;
 
   bool get hasAnyAssetsOrCash =>
       offeredTileIndices.isNotEmpty ||
@@ -127,6 +130,40 @@ class TradeOffer {
         'requestedCash': requestedCash,
         'offeredJailCards': offeredJailCards,
         'requestedJailCards': requestedJailCards,
+        'counterRound': counterRound,
+      };
+}
+
+enum MortgageTransferSource {
+  trade,
+  bankruptcy,
+}
+
+class PendingMortgageTransfer {
+  const PendingMortgageTransfer({
+    required this.ownerId,
+    required this.tileIndex,
+    required this.source,
+  });
+
+  factory PendingMortgageTransfer.fromJson(Map<String, dynamic> json) {
+    final srcIdx = (json['source'] as int?) ?? 0;
+    return PendingMortgageTransfer(
+      ownerId: (json['ownerId'] as String?) ?? '',
+      tileIndex: (json['tileIndex'] as int?) ?? 0,
+      source: MortgageTransferSource.values[
+          srcIdx.clamp(0, MortgageTransferSource.values.length - 1)],
+    );
+  }
+
+  final String ownerId;
+  final int tileIndex;
+  final MortgageTransferSource source;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'ownerId': ownerId,
+        'tileIndex': tileIndex,
+        'source': source.index,
       };
 }
 

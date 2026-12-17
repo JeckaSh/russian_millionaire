@@ -13,6 +13,7 @@ void showTradeBuilderSheet(
   BuildContext context, {
   required GameViewModel viewModel,
   String? initialPartnerId,
+  TradeOffer? counterToOffer,
 }) {
   showModalBottomSheet<void>(
     context: context,
@@ -21,6 +22,7 @@ void showTradeBuilderSheet(
       return _TradeBuilderSheetBody(
         viewModel: viewModel,
         initialPartnerId: initialPartnerId,
+        counterToOffer: counterToOffer,
       );
     },
   );
@@ -30,10 +32,12 @@ class _TradeBuilderSheetBody extends StatefulWidget {
   const _TradeBuilderSheetBody({
     required this.viewModel,
     this.initialPartnerId,
+    this.counterToOffer,
   });
 
   final GameViewModel viewModel;
   final String? initialPartnerId;
+  final TradeOffer? counterToOffer;
 
   @override
   State<_TradeBuilderSheetBody> createState() => _TradeBuilderSheetBodyState();
@@ -52,9 +56,21 @@ class _TradeBuilderSheetBodyState extends State<_TradeBuilderSheetBody> {
   int _offeredJailCards = 0;
   int _requestedJailCards = 0;
 
+  bool get _isCounterMode => widget.counterToOffer != null;
+
+  Player? get _actorPlayer => widget.counterToOffer != null
+      ? widget.viewModel.playerById(widget.counterToOffer!.recipientId)
+      : widget.viewModel.currentPlayer;
+
   List<Player> get _partners {
-    final me = widget.viewModel.currentPlayer;
+    final me = _actorPlayer;
     if (me == null) return const <Player>[];
+    if (widget.counterToOffer != null) {
+      final proposer =
+          widget.viewModel.playerById(widget.counterToOffer!.proposerId);
+      if (proposer == null || proposer.isBankrupt) return const <Player>[];
+      return <Player>[proposer];
+    }
     return widget.viewModel.players
         .where((p) => !p.isBankrupt && p.id != me.id)
         .toList(growable: false);
@@ -63,6 +79,18 @@ class _TradeBuilderSheetBodyState extends State<_TradeBuilderSheetBody> {
   @override
   void initState() {
     super.initState();
+    final counter = widget.counterToOffer;
+    if (counter != null) {
+      _partnerId = counter.proposerId;
+      _offeredTiles.addAll(counter.requestedTileIndices);
+      _requestedTiles.addAll(counter.offeredTileIndices);
+      _offeredCash = counter.requestedCash;
+      _requestedCash = counter.offeredCash;
+      _offeredJailCards = counter.requestedJailCards;
+      _requestedJailCards = counter.offeredJailCards;
+      return;
+    }
+
     final available = _partners;
     if (widget.initialPartnerId != null &&
         available.any((p) => p.id == widget.initialPartnerId)) {
@@ -73,7 +101,7 @@ class _TradeBuilderSheetBodyState extends State<_TradeBuilderSheetBody> {
   }
 
   void _selectPartner(String id) {
-    if (_partnerId == id) return;
+    if (_isCounterMode || _partnerId == id) return;
     setState(() {
       _partnerId = id;
       _requestedTiles.clear();
@@ -94,7 +122,7 @@ class _TradeBuilderSheetBodyState extends State<_TradeBuilderSheetBody> {
   }
 
   TradeOffer? _buildOffer() {
-    final me = widget.viewModel.currentPlayer;
+    final me = _actorPlayer;
     final partner = widget.viewModel.playerById(_partnerId);
     if (me == null || partner == null) return null;
     return TradeOffer(
@@ -106,6 +134,9 @@ class _TradeBuilderSheetBodyState extends State<_TradeBuilderSheetBody> {
       requestedCash: _requestedCash.clamp(0, partner.cash),
       offeredJailCards: _offeredJailCards.clamp(0, me.jailFreeCards),
       requestedJailCards: _requestedJailCards.clamp(0, partner.jailFreeCards),
+      counterRound: widget.counterToOffer != null
+          ? widget.counterToOffer!.counterRound + 1
+          : 0,
     );
   }
 
@@ -144,7 +175,7 @@ class _TradeBuilderSheetBodyState extends State<_TradeBuilderSheetBody> {
   @override
   Widget build(BuildContext context) {
     final vm = widget.viewModel;
-    final me = vm.currentPlayer;
+    final me = _actorPlayer;
     final partners = _partners;
     final partner = vm.playerById(_partnerId);
 
@@ -336,13 +367,16 @@ class _TradeBuilderSheetBodyState extends State<_TradeBuilderSheetBody> {
             width: 38,
             height: 38,
             decoration: BoxDecoration(
-              color: AppTheme.gold.withValues(alpha: 0.16),
+              color: (_isCounterMode ? AppTheme.amberLight : AppTheme.gold)
+                  .withValues(alpha: 0.16),
               borderRadius: BorderRadius.circular(12),
               border: Border.all(color: AppTheme.subtleBorder),
             ),
-            child: const Icon(
-              Icons.handshake_rounded,
-              color: AppTheme.goldLight,
+            child: Icon(
+              _isCounterMode
+                  ? Icons.swap_calls_rounded
+                  : Icons.handshake_rounded,
+              color: _isCounterMode ? AppTheme.amberLight : AppTheme.goldLight,
               size: 21,
             ),
           ),
@@ -351,15 +385,19 @@ class _TradeBuilderSheetBodyState extends State<_TradeBuilderSheetBody> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                const Text(
-                  'Конструктор сделки',
-                  style: TextStyle(
+                Text(
+                  _isCounterMode
+                      ? 'Встречное предложение'
+                      : 'Конструктор сделки',
+                  style: const TextStyle(
                     fontSize: 17.5,
                     fontWeight: FontWeight.w900,
                   ),
                 ),
                 Text(
-                  '${me.name} ⇄ ${partner.name} • участки без филиалов, деньги, юристы',
+                  _isCounterMode
+                      ? 'Скорректируйте условия обмена с ${partner.name} и отправьте ответ'
+                      : '${me.name} ⇄ ${partner.name} • участки без филиалов, деньги, юристы',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
@@ -381,6 +419,49 @@ class _TradeBuilderSheetBodyState extends State<_TradeBuilderSheetBody> {
   }
 
   Widget _buildPartnerSelector(List<Player> partners, Player currentPartner) {
+    if (_isCounterMode) {
+      final nextRound = (widget.counterToOffer?.counterRound ?? 0) + 1;
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: BoxDecoration(
+            color: AppTheme.amberLight.withValues(alpha: 0.12),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: AppTheme.amberLight.withValues(alpha: 0.45),
+            ),
+          ),
+          child: Row(
+            children: <Widget>[
+              CircleAvatar(
+                backgroundColor: currentPartner.color,
+                radius: 10,
+                child: Icon(
+                  currentPartner.token.icon,
+                  size: 12,
+                  color: Colors.white,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Контр-оффер игроку ${currentPartner.name} (${currentPartner.cash} млн) • Раунд #$nextRound',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                    color: AppTheme.amberLight,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
     return SizedBox(
       height: 42,
       child: ListView.separated(
@@ -789,7 +870,9 @@ class _TradeBuilderSheetBodyState extends State<_TradeBuilderSheetBody> {
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: <Widget>[
                         Text(
-                          'Цена ${tile.price} млн${state.isMortgaged ? " • В залоге" : ""}',
+                          state.isMortgaged
+                              ? 'Цена ${tile.price} млн • В залоге (комиссия 10%: ${tile.mortgageTransferFee} млн)'
+                              : 'Цена ${tile.price} млн',
                           style: const TextStyle(
                             color: AppTheme.mutedText,
                             fontSize: 11.3,
@@ -893,7 +976,9 @@ class _TradeBuilderSheetBodyState extends State<_TradeBuilderSheetBody> {
     }
 
     final submitLabel = canSubmit
-        ? 'Предложить сделку игроку ${partner.name}'
+        ? (_isCounterMode
+            ? 'Отправить встречное предложение (${partner.name})'
+            : 'Предложить сделку игроку ${partner.name}')
         : (draftOffer != null && draftOffer.isPureCashOnly
             ? 'Добавьте участок или карту юриста'
             : 'Выберите активы для обмена');
@@ -1040,13 +1125,21 @@ class _TradeBuilderSheetBodyState extends State<_TradeBuilderSheetBody> {
           const SizedBox(height: 8),
           GameActionButton(
             label: submitLabel,
-            icon: Icons.send_rounded,
-            variant: GameButtonVariant.emerald,
+            icon: _isCounterMode
+                ? Icons.swap_calls_rounded
+                : Icons.send_rounded,
+            variant: _isCounterMode
+                ? GameButtonVariant.amber
+                : GameButtonVariant.emerald,
             expand: true,
             onPressed: canSubmit && draftOffer != null
                 ? () {
                     Navigator.of(context).pop();
-                    vm.proposeTrade(draftOffer);
+                    if (_isCounterMode) {
+                      vm.counterActiveTrade(draftOffer);
+                    } else {
+                      vm.proposeTrade(draftOffer);
+                    }
                   }
                 : null,
           ),
@@ -1398,6 +1491,14 @@ class IncomingTradeOverlayCard extends StatelessWidget {
       offer.requestedJailCards,
     );
 
+    final isCounter = offer.counterRound > 0;
+    final headerAccent =
+        isCounter ? AppTheme.amberLight : AppTheme.emeraldLight;
+    final hasAnyMortgagedTile = offer.offeredTileIndices
+            .any((idx) => viewModel.propertyStateOf(idx).isMortgaged) ||
+        offer.requestedTileIndices
+            .any((idx) => viewModel.propertyStateOf(idx).isMortgaged);
+
     // Phrase clearly from the responding player's perspective when canRespond!
     final firstTitle = canRespond
         ? 'ВЫ ПОЛУЧИТЕ от ${proposer.name}:'
@@ -1409,49 +1510,55 @@ class IncomingTradeOverlayCard extends StatelessWidget {
     return Container(
       color: Colors.black54,
       alignment: Alignment.center,
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 430),
         child: SingleChildScrollView(
           child: GlassPanel(
             highlighted: true,
-            accentColor: AppTheme.emeraldLight,
-            padding: const EdgeInsets.all(18),
-            borderRadius: 22,
+            accentColor: headerAccent,
+            padding: const EdgeInsets.all(14),
+            borderRadius: 20,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
-                const Row(
+                Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: <Widget>[
                     Icon(
-                      Icons.handshake_rounded,
-                      color: AppTheme.emeraldLight,
+                      isCounter
+                          ? Icons.swap_calls_rounded
+                          : Icons.handshake_rounded,
+                      color: headerAccent,
                       size: 22,
                     ),
-                    SizedBox(width: 8),
-                    Text(
-                      'ПРЕДЛОЖЕНИЕ СДЕЛКИ',
-                      style: TextStyle(
-                        color: AppTheme.emeraldLight,
-                        fontWeight: FontWeight.w900,
-                        fontSize: 13.5,
-                        letterSpacing: 1.1,
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        isCounter
+                            ? 'ВСТРЕЧНОЕ ПРЕДЛОЖЕНИЕ #${offer.counterRound}'
+                            : 'ПРЕДЛОЖЕНИЕ СДЕЛКИ',
+                        style: TextStyle(
+                          color: headerAccent,
+                          fontWeight: FontWeight.w900,
+                          fontSize: 13.5,
+                          letterSpacing: 1.0,
+                        ),
                       ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 6),
+                const SizedBox(height: 4),
                 Text(
                   '${proposer.name} ⇄ ${recipient.name}',
                   textAlign: TextAlign.center,
                   style: const TextStyle(
-                    fontSize: 15,
+                    fontSize: 14.5,
                     fontWeight: FontWeight.w900,
                   ),
                 ),
-                const SizedBox(height: 14),
+                const SizedBox(height: 10),
                 _buildOfferBundleBox(
                   title: firstTitle,
                   directionIcon: Icons.south_west_rounded,
@@ -1462,11 +1569,11 @@ class IncomingTradeOverlayCard extends StatelessWidget {
                   jailCards: offer.offeredJailCards,
                 ),
                 const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 6),
+                  padding: EdgeInsets.symmetric(vertical: 3),
                   child: Icon(
                     Icons.swap_vert_rounded,
                     color: AppTheme.goldLight,
-                    size: 22,
+                    size: 20,
                   ),
                 ),
                 _buildOfferBundleBox(
@@ -1478,25 +1585,66 @@ class IncomingTradeOverlayCard extends StatelessWidget {
                   cash: offer.requestedCash,
                   jailCards: offer.requestedJailCards,
                 ),
-                const SizedBox(height: 16),
-                if (canRespond)
-                  Row(
-                    children: <Widget>[
-                      Expanded(
-                        child: GameActionButton(
-                          label: 'Отклонить',
-                          icon: Icons.close_rounded,
-                          variant: GameButtonVariant.danger,
-                          onPressed: viewModel.declineActiveTrade,
-                        ),
+                if (hasAnyMortgagedTile) ...<Widget>[
+                  const SizedBox(height: 8),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: AppTheme.amberLight.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: AppTheme.amberLight.withValues(alpha: 0.4),
                       ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: GameActionButton(
-                          label: 'Подписать',
-                          icon: Icons.check_rounded,
-                          variant: GameButtonVariant.emerald,
-                          onPressed: viewModel.acceptActiveTrade,
+                    ),
+                    child: const Text(
+                      'Заложенный актив: получатель выберет выкуп (+10%) или комиссию 10%.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 11,
+                        height: 1.2,
+                        fontWeight: FontWeight.w700,
+                        color: AppTheme.amberLight,
+                      ),
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 10),
+                if (canRespond)
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: GameActionButton(
+                              label: 'Отклонить',
+                              icon: Icons.close_rounded,
+                              variant: GameButtonVariant.danger,
+                              onPressed: viewModel.declineActiveTrade,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: GameActionButton(
+                              label: 'Подписать',
+                              icon: Icons.check_rounded,
+                              variant: GameButtonVariant.emerald,
+                              onPressed: viewModel.acceptActiveTrade,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      GameActionButton(
+                        label: 'Встречное предложение',
+                        icon: Icons.swap_calls_rounded,
+                        variant: GameButtonVariant.amber,
+                        expand: true,
+                        onPressed: () => showTradeBuilderSheet(
+                          context,
+                          viewModel: viewModel,
+                          counterToOffer: offer,
                         ),
                       ),
                     ],
@@ -1634,8 +1782,9 @@ class IncomingTradeOverlayCard extends StatelessWidget {
                   _pill(
                     swatchColor:
                         viewModel.tiles[idx].group?.color ?? AppTheme.goldLight,
-                    label:
-                        '${viewModel.tiles[idx].name} (${viewModel.tiles[idx].price} млн)',
+                    label: viewModel.propertyStateOf(idx).isMortgaged
+                        ? '${viewModel.tiles[idx].name} (Залог • 10%: ${viewModel.tiles[idx].mortgageTransferFee} млн)'
+                        : '${viewModel.tiles[idx].name} (${viewModel.tiles[idx].price} млн)',
                     color:
                         viewModel.tiles[idx].group?.color ?? AppTheme.goldLight,
                   ),

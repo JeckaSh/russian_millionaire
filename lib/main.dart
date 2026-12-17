@@ -3,7 +3,11 @@ import 'package:flutter/services.dart';
 
 import 'data/services/multiplayer_service.dart';
 import 'data/services/pwa_install_service.dart';
+import 'data/services/room_invite_helper.dart';
 import 'data/services/settings_service.dart';
+import 'data/services/web_platform_bridge.dart';
+import 'domain/models/multiplayer_models.dart';
+import 'domain/models/player.dart';
 import 'ui/core/app_theme.dart';
 import 'ui/features/game/view_models/game_view_model.dart';
 import 'ui/features/game/views/game_screen.dart';
@@ -27,12 +31,14 @@ class BelyMonopolyApp extends StatefulWidget {
     this.pwaInstallService,
     this.settingsService,
     this.multiplayerService,
+    this.initialUri,
   });
 
   final GameViewModel? viewModel;
   final PwaInstallService? pwaInstallService;
   final SettingsService? settingsService;
   final MultiplayerService? multiplayerService;
+  final Uri? initialUri;
 
   @override
   State<BelyMonopolyApp> createState() => _BelyMonopolyAppState();
@@ -46,6 +52,7 @@ class _BelyMonopolyAppState extends State<BelyMonopolyApp> {
   late final bool _ownsViewModel;
   late final bool _ownsSettings;
   late final bool _ownsMultiplayer;
+  String? _initialInviteRoomCode;
 
   @override
   void initState() {
@@ -60,10 +67,49 @@ class _BelyMonopolyAppState extends State<BelyMonopolyApp> {
     _multiplayerService = widget.multiplayerService ?? MultiplayerService();
 
     _multiplayerService.attachViewModel(_viewModel);
-    _viewModel.initialize();
-    _settingsService.initialize();
-
     _settingsService.addListener(_syncLobbyNickname);
+
+    final launchUri = widget.initialUri ?? webPlatformBridge.currentBrowserUri;
+    _initialInviteRoomCode = RoomInviteLinkHelper.extractRoomCodeFromUri(
+      launchUri,
+    );
+
+    _bootstrapApp();
+  }
+
+  Future<void> _bootstrapApp() async {
+    await Future.wait<void>(<Future<void>>[
+      _viewModel.initialize(),
+      _settingsService.initialize(),
+    ]);
+    if (!mounted) return;
+
+    // 1. Attempt seamless session recovery from sessionStorage (< 65s after F5 / swipe refresh)
+    if (_multiplayerService.status == MultiplayerStatus.idle &&
+        _viewModel.phase == TurnPhase.setup) {
+      final restored = await _multiplayerService.tryRestoreSession(
+        fallbackNickname: _settingsService.nickname,
+      );
+      if (restored) {
+        webPlatformBridge.clearRoomQueryParamFromUrl();
+        return;
+      }
+    }
+
+    // 2. Otherwise auto-join room if opened via direct invite URL (?room=123456)
+    final inviteCode = _initialInviteRoomCode;
+    if (inviteCode != null &&
+        _multiplayerService.status == MultiplayerStatus.idle &&
+        _viewModel.phase == TurnPhase.setup) {
+      webPlatformBridge.clearRoomQueryParamFromUrl();
+      final joined = await _multiplayerService.joinRoom(
+        code: inviteCode,
+        nickname: _settingsService.nickname,
+      );
+      if (joined && _settingsService.preferredToken != TokenKind.car) {
+        _multiplayerService.updateMyToken(_settingsService.preferredToken);
+      }
+    }
   }
 
   void _syncLobbyNickname() {
@@ -96,6 +142,7 @@ class _BelyMonopolyAppState extends State<BelyMonopolyApp> {
         pwaService: _pwaService,
         settingsService: _settingsService,
         multiplayerService: _multiplayerService,
+        initialInviteRoomCode: _initialInviteRoomCode,
       ),
     );
   }

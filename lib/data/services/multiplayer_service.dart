@@ -6,16 +6,24 @@ import 'package:flutter/widgets.dart';
 import '../../domain/models/multiplayer_models.dart';
 import '../../domain/models/player.dart';
 import '../../ui/features/game/view_models/game_view_model.dart';
+import 'multiplayer_session_store.dart';
+import 'room_invite_helper.dart';
 import 'room_transport.dart';
 
 class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
   MultiplayerService({
     RoomTransportFactory? transportFactory,
+    MultiplayerSessionStore? sessionStore,
+    DateTime Function()? clock,
     Random? random,
     this.joinTimeout = const Duration(seconds: 14),
+    this.sessionRestoreMaxAge = const Duration(seconds: 65),
   })  : _transportFactory = transportFactory ?? MqttWsRoomTransport.new,
+        _sessionStore =
+            sessionStore ?? const WebSessionStorageMultiplayerStore(),
+        _clock = clock ?? DateTime.now,
         _random = random ?? Random() {
-    peerId = 'peer_${_generateHexId(10)}';
+    _peerId = 'peer_${_generateHexId(10)}';
     try {
       WidgetsBinding.instance.addObserver(this);
       _lifecycleObserverAttached = true;
@@ -45,19 +53,26 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
   ];
 
   final RoomTransportFactory _transportFactory;
+  final MultiplayerSessionStore _sessionStore;
+  final DateTime Function() _clock;
   final Random _random;
   final Duration joinTimeout;
+  final Duration sessionRestoreMaxAge;
 
-  late final String peerId;
+  late String _peerId;
+  String get peerId => _peerId;
   bool _lifecycleObserverAttached = false;
 
   RoomTransport? _transport;
   StreamSubscription<Map<String, dynamic>>? _transportSub;
   StreamSubscription<int>? _relayCountSub;
   Timer? _lobbyHeartbeatTimer;
+  Timer? _sessionTouchTimer;
   Completer<bool>? _joinCompleter;
   bool _sawRecentHostRoomActivity = false;
   int _lastRelayCount = 0;
+  String _lastNickname = 'Игрок';
+  Map<String, dynamic>? _latestMatchSnapshot;
 
   GameViewModel? _attachedViewModel;
 
@@ -69,6 +84,11 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
 
   String? _roomCode;
   String? get roomCode => _roomCode;
+
+  /// Direct shareable invite URL (`https://.../?room=123456`) for the active room.
+  String? get activeInviteUrl => _roomCode == null
+      ? null
+      : RoomInviteLinkHelper.buildInviteUrl(_roomCode!);
 
   int _maxPlayers = 4;
   int get maxPlayers => _maxPlayers;
@@ -218,11 +238,14 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
       _lastRelayCount = transport.connectedRelayCount;
 
       _nextSlotCounter = 1;
+      final cleanedHostName =
+          hostNickname.trim().isEmpty ? 'Игрок' : hostNickname.trim();
+      _lastNickname = cleanedHostName;
       _slots = <LobbySlot>[
         LobbySlot(
           slotId: 'slot_0',
           peerId: peerId,
-          name: hostNickname.trim().isEmpty ? 'Игрок' : hostNickname.trim(),
+          name: cleanedHostName,
           isBot: false,
           isHost: true,
           colorValue: _palette[0],
@@ -233,6 +256,8 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
       _status = MultiplayerStatus.inLobby;
       _broadcastLobbyState();
       _startLobbyHeartbeat();
+      _startSessionTouchTimer();
+      _persistActiveSession();
       _safeNotify();
       return code;
     } catch (e) {
@@ -280,6 +305,7 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
       _joinCompleter = completer;
 
       final cleanedName = nickname.trim().isEmpty ? 'Игрок' : nickname.trim();
+      _lastNickname = cleanedName;
       _sendJoinRequest(cleanedName);
 
       // Periodic retries handle broker subscribe jitter & host returning from messenger
@@ -311,6 +337,8 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
         return false;
       }
 
+      _startSessionTouchTimer();
+      _persistActiveSession();
       return true;
     } catch (_) {
       retryTimer?.cancel();
@@ -361,6 +389,7 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
 
     _reassignColors();
     _broadcastLobbyState();
+    _persistActiveSession();
     _safeNotify();
   }
 
@@ -387,6 +416,7 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
     ];
 
     _broadcastLobbyState();
+    _persistActiveSession();
     _safeNotify();
     return true;
   }
@@ -409,6 +439,7 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
     }
 
     _broadcastLobbyState();
+    _persistActiveSession();
     _safeNotify();
   }
 
@@ -417,6 +448,7 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
     if (_isHost) {
       _applyTokenChange(peerId, token);
       _broadcastLobbyState();
+      _persistActiveSession();
       _safeNotify();
     } else {
       _transport?.send(<String, dynamic>{
@@ -429,13 +461,16 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
 
   void updateMyNickname(String newNickname) {
     final cleaned = newNickname.trim();
-    if (cleaned.isEmpty || _status != MultiplayerStatus.inLobby) return;
+    if (cleaned.isEmpty) return;
+    _lastNickname = cleaned;
+    if (_status != MultiplayerStatus.inLobby) return;
     if (_isHost) {
       final idx = _slots.indexWhere((s) => s.peerId == peerId);
       if (idx != -1) {
         _slots = List<LobbySlot>.of(_slots)
           ..[idx] = _slots[idx].copyWith(name: cleaned);
         _broadcastLobbyState();
+        _persistActiveSession();
         _safeNotify();
       }
     } else {
@@ -484,6 +519,7 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
     );
 
     final initialSnapshot = vm.exportMultiplayerSnapshot();
+    _latestMatchSnapshot = initialSnapshot;
     _transport?.send(
       <String, dynamic>{
         'type': 'match_started',
@@ -494,12 +530,15 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
       retain: true,
     );
 
+    _startSessionTouchTimer();
+    _persistActiveSession();
     _safeNotify();
     return true;
   }
 
   void _broadcastGameSnapshot(Map<String, dynamic> snapshot) {
     if (!_isHost || _status != MultiplayerStatus.inMatch) return;
+    _latestMatchSnapshot = snapshot;
     _transport?.send(
       <String, dynamic>{
         'type': 'game_snapshot',
@@ -509,6 +548,7 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
       },
       retain: true,
     );
+    _persistActiveSession();
   }
 
   void _sendRemoteActionToHost(RemotePlayerAction action) {
@@ -599,6 +639,7 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
           ),
         ];
         _broadcastLobbyState();
+        _persistActiveSession();
         _safeNotify();
 
       case 'sync_request':
@@ -619,6 +660,7 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
             TokenKind.values[tokenIdx.clamp(0, TokenKind.values.length - 1)];
         _applyTokenChange(sender, tk);
         _broadcastLobbyState();
+        _persistActiveSession();
         _safeNotify();
 
       case 'update_name':
@@ -630,6 +672,7 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
           _slots = List<LobbySlot>.of(_slots)
             ..[idx] = _slots[idx].copyWith(name: newName);
           _broadcastLobbyState();
+          _persistActiveSession();
           _safeNotify();
         }
 
@@ -639,11 +682,22 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
           _slots = _slots.where((s) => s.peerId != sender).toList();
           _reassignColors();
           _broadcastLobbyState();
+          _persistActiveSession();
           _safeNotify();
         } else if (_status == MultiplayerStatus.inMatch) {
           final pid = _peerToPlayerId[sender];
           if (pid != null) {
             _attachedViewModel?.convertDisconnectedPlayerToBot(pid);
+          }
+        }
+
+      case 'host_migrated':
+        final newHostPeer = msg['newHostPeerId'] as String?;
+        final rawMap = (msg['peerToPlayerId'] as Map<String, dynamic>? ??
+            <String, dynamic>{});
+        if (newHostPeer != null && newHostPeer != peerId) {
+          if (!rawMap.containsKey(peerId)) {
+            _ejectLocalPlayerFromMatch(defaultInactivityKickMessage);
           }
         }
 
@@ -686,15 +740,19 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
         if (_joinCompleter != null && !_joinCompleter!.isCompleted) {
           _joinCompleter!.complete(true);
         }
+        _persistActiveSession();
         _safeNotify();
 
       case 'join_rejected':
         final target = msg['targetPeerId'] as String?;
         if (target != peerId) return;
-        _errorMessage =
+        final reason =
             (msg['reason'] as String?) ?? 'Вход в комнату отклонён.';
+        _errorMessage = reason;
         if (_joinCompleter != null && !_joinCompleter!.isCompleted) {
           _joinCompleter!.complete(false);
+        } else if (_status == MultiplayerStatus.inMatch) {
+          _ejectLocalPlayerFromMatch(reason);
         }
 
       case 'slot_removed':
@@ -702,6 +760,7 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
         if (target != peerId) return;
         final reason =
             (msg['reason'] as String?) ?? 'Вы были исключены из комнаты.';
+        _sessionStore.clear();
         leaveRoom(silent: true).then((_) {
           _status = MultiplayerStatus.error;
           _errorMessage = reason;
@@ -713,6 +772,7 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
           // Ignore stale host_closed if still trying to join
           return;
         }
+        _sessionStore.clear();
         final vm = _attachedViewModel;
         leaveRoom(silent: true).then((_) async {
           if (vm != null && vm.phase != TurnPhase.setup) {
@@ -747,6 +807,7 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
           return;
         }
 
+        _latestMatchSnapshot = snapshot;
         if (newHostPeer == peerId) {
           _isHost = true;
           _status = MultiplayerStatus.inMatch;
@@ -760,9 +821,16 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
             onBroadcastSnapshot: _broadcastGameSnapshot,
             onPlayerInactivityTimeout: _handleInactivityKickOnHost,
           );
+          _persistActiveSession();
           _safeNotify();
         } else {
+          _peerToPlayerId
+            ..clear()
+            ..addAll(
+              rawMap.map((k, v) => MapEntry(k, v.toString())),
+            );
           _attachedViewModel?.applyMultiplayerSnapshot(snapshot);
+          _persistActiveSession();
         }
 
       case 'match_started':
@@ -771,6 +839,10 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
         final myPid = rawMap[peerId] as String?;
         if (myPid == null) return;
         final snapshot = msg['snapshot'] as Map<String, dynamic>?;
+        _peerToPlayerId
+          ..clear()
+          ..addAll(rawMap.map((k, v) => MapEntry(k, v.toString())));
+        _latestMatchSnapshot = snapshot;
         _status = MultiplayerStatus.inMatch;
         if (_joinCompleter != null && !_joinCompleter!.isCompleted) {
           _joinCompleter!.complete(true);
@@ -781,17 +853,25 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
           onSendRemoteAction: _sendRemoteActionToHost,
           initialSnapshot: snapshot,
         );
+        _startSessionTouchTimer();
+        _persistActiveSession();
         _safeNotify();
 
       case 'game_snapshot':
         final snapshot = msg['snapshot'] as Map<String, dynamic>?;
         if (snapshot == null) return;
         final rawMap = msg['peerToPlayerId'] as Map<String, dynamic>?;
+        if (rawMap != null) {
+          _peerToPlayerId
+            ..clear()
+            ..addAll(rawMap.map((k, v) => MapEntry(k, v.toString())));
+        }
         if (_status != MultiplayerStatus.inMatch) {
           // In case match_started was missed during brief mobile tab switch,
           // recover directly from game_snapshot's peerToPlayerId map!
           final myPid = rawMap?[peerId] as String?;
           if (myPid != null) {
+            _latestMatchSnapshot = snapshot;
             _status = MultiplayerStatus.inMatch;
             if (_joinCompleter != null && !_joinCompleter!.isCompleted) {
               _joinCompleter!.complete(true);
@@ -802,6 +882,8 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
               onSendRemoteAction: _sendRemoteActionToHost,
               initialSnapshot: snapshot,
             );
+            _startSessionTouchTimer();
+            _persistActiveSession();
             _safeNotify();
           }
           return;
@@ -811,7 +893,9 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
           _ejectLocalPlayerFromMatch(defaultInactivityKickMessage);
           return;
         }
+        _latestMatchSnapshot = snapshot;
         _attachedViewModel?.applyMultiplayerSnapshot(snapshot);
+        _persistActiveSession();
     }
   }
 
@@ -890,6 +974,9 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> _ejectLocalPlayerFromMatch(String reason) async {
     _lobbyHeartbeatTimer?.cancel();
     _lobbyHeartbeatTimer = null;
+    _sessionTouchTimer?.cancel();
+    _sessionTouchTimer = null;
+    _sessionStore.clear();
 
     await _cleanupTransport();
 
@@ -897,6 +984,7 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
     _roomCode = null;
     _slots = <LobbySlot>[];
     _peerToPlayerId.clear();
+    _latestMatchSnapshot = null;
     _sawRecentHostRoomActivity = false;
     _lastRelayCount = 0;
 
@@ -974,9 +1062,225 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
     });
   }
 
+  void _startSessionTouchTimer() {
+    _sessionTouchTimer?.cancel();
+    _sessionTouchTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (_disposed) {
+        _sessionTouchTimer?.cancel();
+        _sessionTouchTimer = null;
+        return;
+      }
+      if (_status == MultiplayerStatus.inLobby ||
+          _status == MultiplayerStatus.inMatch) {
+        _persistActiveSession();
+      } else {
+        _sessionTouchTimer?.cancel();
+        _sessionTouchTimer = null;
+      }
+    });
+  }
+
+  void _persistActiveSession() {
+    final code = _roomCode;
+    if (code == null ||
+        (_status != MultiplayerStatus.inLobby &&
+            _status != MultiplayerStatus.inMatch)) {
+      return;
+    }
+    final vm = _attachedViewModel;
+    if (_status == MultiplayerStatus.inMatch &&
+        vm != null &&
+        vm.phase == TurnPhase.gameOver) {
+      _sessionStore.clear();
+      return;
+    }
+
+    final snapshot = _status == MultiplayerStatus.inMatch
+        ? (_latestMatchSnapshot ??
+            (vm != null && vm.isMultiplayer ? vm.exportMultiplayerSnapshot() : null))
+        : null;
+
+    _sessionStore.save(
+      MultiplayerSessionRecord(
+        roomCode: code,
+        peerId: _peerId,
+        isHost: _isHost,
+        inMatch: _status == MultiplayerStatus.inMatch,
+        nickname: _lastNickname,
+        maxPlayers: _maxPlayers,
+        slots: List<LobbySlot>.of(_slots),
+        peerToPlayerId: Map<String, String>.of(_peerToPlayerId),
+        localPlayerId: vm?.localPlayerId ?? _peerToPlayerId[_peerId],
+        lastSnapshot: snapshot,
+        savedAtMs: _clock().millisecondsSinceEpoch,
+      ),
+    );
+  }
+
+  /// Checks `sessionStorage` for a recent (< 65s) active lobby or match session
+  /// and seamlessly reconnects the player into their original slot & role after
+  /// an accidental browser tab refresh (`F5` / mobile pull-to-refresh).
+  Future<bool> tryRestoreSession({String? fallbackNickname}) async {
+    final record = _sessionStore.load();
+    if (record == null) return false;
+
+    final ageMs = _clock().millisecondsSinceEpoch - record.savedAtMs;
+    if (ageMs < 0 ||
+        ageMs > sessionRestoreMaxAge.inMilliseconds ||
+        !RegExp(r'^\d{6}$').hasMatch(record.roomCode) ||
+        record.peerId.isEmpty) {
+      _sessionStore.clear();
+      return false;
+    }
+
+    if (record.inMatch && record.lastSnapshot != null) {
+      final snapPhase = record.lastSnapshot!['phase'] as int?;
+      if (snapPhase == TurnPhase.gameOver.index) {
+        _sessionStore.clear();
+        return false;
+      }
+    }
+
+    final vm = _attachedViewModel;
+    _peerId = record.peerId;
+    _lastNickname = record.nickname.trim().isNotEmpty
+        ? record.nickname.trim()
+        : (fallbackNickname?.trim().isNotEmpty == true
+            ? fallbackNickname!.trim()
+            : 'Игрок');
+
+    // Case 1: Restore active match (Host or Guest)
+    if (record.inMatch && record.lastSnapshot != null && vm != null) {
+      final myPid =
+          record.localPlayerId ?? record.peerToPlayerId[record.peerId];
+      if (myPid == null) {
+        _sessionStore.clear();
+        return false;
+      }
+
+      _isHost = record.isHost;
+      _roomCode = record.roomCode;
+      _maxPlayers = record.maxPlayers.clamp(2, maxSupportedPlayers);
+      _slots = List<LobbySlot>.of(record.slots);
+      _peerToPlayerId
+        ..clear()
+        ..addAll(record.peerToPlayerId);
+      _latestMatchSnapshot = record.lastSnapshot;
+      _errorMessage = null;
+      _status = MultiplayerStatus.inMatch;
+
+      if (record.isHost) {
+        vm.restoreMultiplayerHostFromSnapshot(
+          roomCode: record.roomCode,
+          localPlayerId: myPid,
+          snapshot: record.lastSnapshot!,
+          onBroadcastSnapshot: _broadcastGameSnapshot,
+          onPlayerInactivityTimeout: _handleInactivityKickOnHost,
+        );
+      } else {
+        vm.configureMultiplayerClient(
+          roomCode: record.roomCode,
+          localPlayerId: myPid,
+          onSendRemoteAction: _sendRemoteActionToHost,
+          initialSnapshot: record.lastSnapshot,
+        );
+      }
+
+      _startSessionTouchTimer();
+      _persistActiveSession();
+      _safeNotify();
+
+      final transport = _transportFactory();
+      _transport = transport;
+      _attachTransportListeners(transport);
+      try {
+        await transport.connect(record.roomCode);
+        _lastRelayCount = transport.connectedRelayCount;
+        if (_disposed || _status != MultiplayerStatus.inMatch) return true;
+        if (_isHost) {
+          _broadcastGameSnapshot(vm.exportMultiplayerSnapshot());
+        } else {
+          transport.send(<String, dynamic>{
+            'type': 'sync_request',
+            'senderPeerId': peerId,
+          });
+          _sendJoinRequest(_lastNickname);
+          _sendRemoteActionToHost(
+            const RemotePlayerAction(type: 'activity_ping'),
+          );
+        }
+      } catch (_) {
+        // Keep local match board visible; relay badge / resumeConnection can retry
+      }
+      _safeNotify();
+      return true;
+    }
+
+    // Case 2: Restore Lobby session (Host or Guest)
+    if (record.isHost) {
+      _isHost = true;
+      _roomCode = record.roomCode;
+      _maxPlayers = record.maxPlayers.clamp(2, maxSupportedPlayers);
+      _slots = record.slots.isNotEmpty
+          ? List<LobbySlot>.of(record.slots)
+          : <LobbySlot>[
+              LobbySlot(
+                slotId: 'slot_0',
+                peerId: peerId,
+                name: _lastNickname,
+                isBot: false,
+                isHost: true,
+                colorValue: _palette[0],
+                token: TokenKind.car,
+              ),
+            ];
+      _nextSlotCounter = _slots.length + 1;
+      _errorMessage = null;
+      _status = MultiplayerStatus.connecting;
+      _safeNotify();
+
+      final transport = _transportFactory();
+      _transport = transport;
+      _attachTransportListeners(transport);
+      try {
+        await transport.connect(record.roomCode);
+        _lastRelayCount = transport.connectedRelayCount;
+        _status = MultiplayerStatus.inLobby;
+        _broadcastLobbyState();
+        _startLobbyHeartbeat();
+        _startSessionTouchTimer();
+        _persistActiveSession();
+        _safeNotify();
+        return true;
+      } catch (_) {
+        await _cleanupTransport();
+        _sessionStore.clear();
+        _status = MultiplayerStatus.idle;
+        _isHost = false;
+        _roomCode = null;
+        _safeNotify();
+        return false;
+      }
+    } else {
+      final rejoined = await joinRoom(
+        code: record.roomCode,
+        nickname: _lastNickname,
+      );
+      if (!rejoined) {
+        _sessionStore.clear();
+      }
+      return rejoined;
+    }
+  }
+
   Future<void> leaveRoom({bool silent = false}) async {
     _lobbyHeartbeatTimer?.cancel();
     _lobbyHeartbeatTimer = null;
+    _sessionTouchTimer?.cancel();
+    _sessionTouchTimer = null;
+    if (!silent) {
+      _sessionStore.clear();
+    }
 
     if (_transport != null && _transport!.isConnected) {
       if (_isHost &&
@@ -1006,6 +1310,7 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
     _roomCode = null;
     _slots = <LobbySlot>[];
     _peerToPlayerId.clear();
+    _latestMatchSnapshot = null;
     _errorMessage = null;
     _sawRecentHostRoomActivity = false;
     _lastRelayCount = 0;
@@ -1038,6 +1343,13 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  void pauseTimersOnScreenDispose() {
+    _lobbyHeartbeatTimer?.cancel();
+    _lobbyHeartbeatTimer = null;
+    _sessionTouchTimer?.cancel();
+    _sessionTouchTimer = null;
+  }
+
   @override
   void dispose() {
     _disposed = true;
@@ -1048,6 +1360,7 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
       _lifecycleObserverAttached = false;
     }
     _lobbyHeartbeatTimer?.cancel();
+    _sessionTouchTimer?.cancel();
     _transportSub?.cancel().then((_) {}, onError: (_) {});
     _relayCountSub?.cancel().then((_) {}, onError: (_) {});
     _transport?.dispose();

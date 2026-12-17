@@ -38,8 +38,10 @@ jobs:
       - name: Configure Pages
         uses: actions/configure-pages@v5
 
-      - name: Build Flutter Web PWA for GitHub Pages
-        run: flutter build web --release --base-href "/${{ github.event.repository.name }}/"
+      - name: Build Flutter Web PWA (Dual Wasm + CanvasKit & Offline SW)
+        run: |
+          flutter build web --release --wasm --no-web-resources-cdn --base-href "/${{ github.event.repository.name }}/"
+          dart run tool/generate_pwa_cache_list.dart
 
       - name: Prepare unique artifact name per attempt
         id: artifact_meta

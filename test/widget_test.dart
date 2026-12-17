@@ -9,6 +9,7 @@ import 'package:white_city_monopoly/data/services/room_transport.dart';
 import 'package:white_city_monopoly/domain/models/board_tile.dart';
 import 'package:white_city_monopoly/domain/models/multiplayer_models.dart';
 import 'package:white_city_monopoly/domain/models/player.dart';
+import 'package:white_city_monopoly/domain/models/trade_and_auction_models.dart';
 import 'package:white_city_monopoly/main.dart';
 import 'package:white_city_monopoly/ui/features/game/flame/board_layout_geometry.dart';
 import 'package:white_city_monopoly/ui/features/game/view_models/game_view_model.dart';
@@ -866,5 +867,128 @@ void main() {
 
     expect(vm.propertyStateOf(3).ownerId, equals('p_0'));
     expect(vm.propertyStateOf(6).ownerId, equals('p_1'));
+  });
+
+  testWidgets(
+      'counter-offer button pre-populates trade builder and mortgaged trade shows 10% rule overlay',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final vm = GameViewModel(
+      random: Random(23),
+      enableAnimations: false,
+      enableTurnOrderRollOff: false,
+    );
+    addTearDown(vm.dispose);
+
+    await vm.startNewGame(const <PlayerConfig>[
+      PlayerConfig(
+        name: 'Алексей',
+        isBot: false,
+        colorValue: 0xFFE53935,
+        token: TokenKind.car,
+      ),
+      PlayerConfig(
+        name: 'Мария',
+        isBot: false,
+        colorValue: 0xFF1E88E5,
+        token: TokenKind.business,
+      ),
+    ]);
+
+    // Алексей buys tile 6 (Улица Смирнова, 100 млн) and mortgages it (залог 50 млн, комиссия 5 млн, выкуп 55 млн)
+    await vm.rollDiceAndMove(forcedDie1: 2, forcedDie2: 4);
+    expect(vm.buyCurrentProperty(), isTrue);
+    expect(vm.mortgageProperty(6), isTrue);
+    vm.endTurn();
+
+    // Мария buys tile 3 (Торопецкая улица, 60 млн)
+    await vm.rollDiceAndMove(forcedDie1: 1, forcedDie2: 2);
+    expect(vm.buyCurrentProperty(), isTrue);
+    vm.endTurn();
+
+    // Алексей proposes trading mortgaged tile 6 for Мария's tile 3
+    expect(
+      vm.proposeTrade(
+        const TradeOffer(
+          proposerId: 'p_0',
+          recipientId: 'p_1',
+          offeredTileIndices: <int>[6],
+          requestedTileIndices: <int>[3],
+        ),
+      ),
+      isTrue,
+    );
+
+    await tester.pumpWidget(BelyMonopolyApp(viewModel: vm));
+    await tester.pump();
+
+    // IncomingTradeOverlayCard shows "Встречное предложение" button!
+    expect(find.text('Встречное предложение'), findsOneWidget);
+    await tester.ensureVisible(find.text('Встречное предложение'));
+    await tester.pump();
+    await tester.tap(find.text('Встречное предложение'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
+    // Counter-offer builder opens from Мария's perspective with pre-filled inverted items
+    expect(find.text('ул. Торопецкая'), findsOneWidget);
+    expect(find.text('ул. Смирнова'), findsOneWidget);
+
+    // Мария switches to "2. Вы забираете" and asks +50 млн extra from Алексей
+    await tester.tap(
+      find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.text('2. Вы забираете'),
+      ),
+    );
+    await tester.pump();
+    await tester.tap(
+      find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.text('+50 млн'),
+      ),
+    );
+    await tester.pump();
+
+    await tester.tap(
+      find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.text('Отправить встречное предложение (Алексей)'),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    // Overlay updates to ВСТРЕЧНОЕ ПРЕДЛОЖЕНИЕ #1 for Алексей
+    expect(find.text('ВСТРЕЧНОЕ ПРЕДЛОЖЕНИЕ #1'), findsOneWidget);
+    final mariaCashBeforeSign = vm.players[1].cash;
+
+    // Алексей signs the counter-offer -> Мария receives mortgaged tile 6 -> 10% overlay appears!
+    await tester.tap(find.text('Подписать'));
+    await tester.pump();
+
+    expect(vm.phase, equals(TurnPhase.resolvingMortgageTransfer));
+    expect(find.text('ПЕРЕДАЧА ЗАЛОЖЕННОГО УЧАСТКА'), findsOneWidget);
+
+    // Мария taps "Оставить в залоге • комиссия 10% (-5 млн)"
+    await tester.ensureVisible(
+      find.text('Оставить в залоге • комиссия 10% (-5 млн)'),
+    );
+    await tester.pump();
+    await tester.tap(
+      find.text('Оставить в залоге • комиссия 10% (-5 млн)'),
+    );
+    await tester.pump();
+
+    expect(vm.propertyStateOf(6).ownerId, equals('p_1'));
+    expect(vm.propertyStateOf(6).isMortgaged, isTrue);
+    expect(vm.players[1].cash, equals(mariaCashBeforeSign + 50 - 5));
+    expect(vm.phase, equals(TurnPhase.waitingForRoll));
   });
 }

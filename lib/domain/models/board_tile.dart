@@ -63,7 +63,10 @@ class BoardTile {
 
   int get mortgageValue => price ~/ 2;
 
-  int get unmortgageCost => (mortgageValue * 1.1).round();
+  int get mortgageTransferFee =>
+      price <= 0 ? 0 : (mortgageValue * 0.1).round().clamp(1, price);
+
+  int get unmortgageCost => mortgageValue + mortgageTransferFee;
 }
 
 class PropertyState {

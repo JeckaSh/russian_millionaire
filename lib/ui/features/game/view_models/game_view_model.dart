@@ -25,6 +25,7 @@ enum TurnPhase {
   readyToEndTurn,
   gameOver,
   determiningOrder,
+  resolvingMortgageTransfer,
 }
 
 class GameViewModel extends ChangeNotifier {
@@ -92,6 +93,25 @@ class GameViewModel extends ChangeNotifier {
   TradeOffer? _activeTradeOffer;
   TradeOffer? get activeTradeOffer => _activeTradeOffer;
   TurnPhase _phaseBeforeTrade = TurnPhase.waitingForRoll;
+
+  List<PendingMortgageTransfer> _pendingMortgageTransfers =
+      <PendingMortgageTransfer>[];
+  int _mortgageTransferBatchTotal = 0;
+  TurnPhase _phaseAfterMortgageTransfers = TurnPhase.waitingForRoll;
+  bool _advanceTurnAfterMortgageTransfers = false;
+
+  List<PendingMortgageTransfer> get pendingMortgageTransfers =>
+      List<PendingMortgageTransfer>.unmodifiable(_pendingMortgageTransfers);
+  PendingMortgageTransfer? get activeMortgageTransfer =>
+      _pendingMortgageTransfers.isEmpty
+          ? null
+          : _pendingMortgageTransfers.first;
+  int get mortgageTransferBatchTotal => _mortgageTransferBatchTotal;
+  int get currentMortgageTransferStep => _mortgageTransferBatchTotal == 0
+      ? 0
+      : (_mortgageTransferBatchTotal - _pendingMortgageTransfers.length + 1);
+  Player? get activeMortgageTransferPlayer =>
+      playerById(activeMortgageTransfer?.ownerId);
 
   TurnOrderRollOffState? _rollOffState;
   TurnOrderRollOffState? get rollOffState => _rollOffState;
@@ -195,6 +215,14 @@ class GameViewModel extends ChangeNotifier {
     return proposer.id == _localPlayerId;
   }
 
+  bool get canControlMortgageTransfer {
+    if (_phase != TurnPhase.resolvingMortgageTransfer) return false;
+    final owner = activeMortgageTransferPlayer;
+    if (owner == null || owner.isBot || owner.isBankrupt) return false;
+    if (!_isMultiplayer) return true;
+    return owner.id == _localPlayerId;
+  }
+
   bool get canInitiateTrade {
     if (!canControlCurrentTurn) return false;
     if (_phase != TurnPhase.waitingForRoll &&
@@ -237,6 +265,8 @@ class GameViewModel extends ChangeNotifier {
         candidate = activeAuctionBidder;
       case TurnPhase.awaitingTradeResponse:
         candidate = playerById(_activeTradeOffer?.recipientId);
+      case TurnPhase.resolvingMortgageTransfer:
+        candidate = activeMortgageTransferPlayer;
       case TurnPhase.determiningOrder:
         final st = _rollOffState;
         if (st == null || st.isRolling || st.isComplete) return null;
@@ -374,6 +404,9 @@ class GameViewModel extends ChangeNotifier {
     _activeEventCard = null;
     _auctionState = null;
     _activeTradeOffer = null;
+    _pendingMortgageTransfers = <PendingMortgageTransfer>[];
+    _mortgageTransferBatchTotal = 0;
+    _advanceTurnAfterMortgageTransfers = false;
     _rollOffState = null;
     _latestBanner = null;
     _bannerSeq = 0;
@@ -449,6 +482,9 @@ class GameViewModel extends ChangeNotifier {
       _activeEventCard = null;
       _auctionState = null;
       _activeTradeOffer = null;
+      _pendingMortgageTransfers = <PendingMortgageTransfer>[];
+      _mortgageTransferBatchTotal = 0;
+      _advanceTurnAfterMortgageTransfers = false;
       _rollOffState = null;
       _latestBanner = null;
       _pendingCreditorId = null;
@@ -481,6 +517,7 @@ class GameViewModel extends ChangeNotifier {
               restoredPhase == TurnPhase.moving ||
               restoredPhase == TurnPhase.auction ||
               restoredPhase == TurnPhase.awaitingTradeResponse ||
+              restoredPhase == TurnPhase.resolvingMortgageTransfer ||
               restoredPhase == TurnPhase.showingEventCard ||
               restoredPhase == TurnPhase.determiningOrder ||
               restoredPhase == TurnPhase.setup ||
@@ -506,6 +543,9 @@ class GameViewModel extends ChangeNotifier {
     _activeEventCard = null;
     _auctionState = null;
     _activeTradeOffer = null;
+    _pendingMortgageTransfers = <PendingMortgageTransfer>[];
+    _mortgageTransferBatchTotal = 0;
+    _advanceTurnAfterMortgageTransfers = false;
     _rollOffState = null;
     _latestBanner = null;
     _hasSavedSession = await _storageService.hasSavedGame();
@@ -586,6 +626,9 @@ class GameViewModel extends ChangeNotifier {
     _activeEventCard = null;
     _auctionState = null;
     _activeTradeOffer = null;
+    _pendingMortgageTransfers = <PendingMortgageTransfer>[];
+    _mortgageTransferBatchTotal = 0;
+    _advanceTurnAfterMortgageTransfers = false;
     _rollOffState = null;
     _latestBanner = null;
     _bannerSeq = 0;
@@ -976,6 +1019,43 @@ class GameViewModel extends ChangeNotifier {
     _resumeBotControlIfNeeded();
   }
 
+  /// Restores an authoritative online Host directly from a saved `sessionStorage`
+  /// snapshot after an accidental browser refresh (`F5` / mobile pull-to-refresh).
+  void restoreMultiplayerHostFromSnapshot({
+    required String roomCode,
+    required String localPlayerId,
+    required Map<String, dynamic> snapshot,
+    required void Function(Map<String, dynamic> snapshot) onBroadcastSnapshot,
+    void Function(String playerId)? onPlayerInactivityTimeout,
+  }) {
+    _cancelInactivityTimer();
+    _sessionGeneration++;
+    _isMultiplayer = true;
+    _isMultiplayerHost = true;
+    _roomCode = roomCode;
+    _localPlayerId = localPlayerId;
+    _onSendRemoteAction = null;
+    _onBroadcastSnapshot = onBroadcastSnapshot;
+    _onPlayerInactivityTimeout = onPlayerInactivityTimeout;
+    _lastLocalActivityPingAt = null;
+    _lastAppliedSnapshotSeq = -1;
+
+    _applySnapshotStateInternal(snapshot);
+
+    _chanceDeck
+      ..clear()
+      ..addAll(BelyBoardRepository.chanceCards)
+      ..shuffle(_random);
+    _chestDeck
+      ..clear()
+      ..addAll(BelyBoardRepository.chestCards)
+      ..shuffle(_random);
+
+    _trackedAwaitedKey = null;
+    _safeNotify();
+    _resumeBotControlIfNeeded();
+  }
+
   Map<String, dynamic> exportMultiplayerSnapshot() {
     _snapshotSeq++;
     final remainingMs = _inactivityDeadline == null
@@ -993,6 +1073,11 @@ class GameViewModel extends ChangeNotifier {
       'activeEventCardId': _activeEventCard?.id,
       'auction': _auctionState?.toJson(),
       'tradeOffer': _activeTradeOffer?.toJson(),
+      'pendingMortgageTransfers':
+          _pendingMortgageTransfers.map((m) => m.toJson()).toList(),
+      'mortgageTransferBatchTotal': _mortgageTransferBatchTotal,
+      'phaseAfterMortgageTransfers': _phaseAfterMortgageTransfers.index,
+      'advanceTurnAfterMortgageTransfers': _advanceTurnAfterMortgageTransfers,
       'rollOff': _rollOffState?.toJson(),
       'phaseBeforeTrade': _phaseBeforeTrade.index,
       'banner': _latestBanner?.toJson(),
@@ -1066,6 +1151,22 @@ class GameViewModel extends ChangeNotifier {
 
     final rawTrade = snapshot['tradeOffer'] as Map<String, dynamic>?;
     _activeTradeOffer = rawTrade != null ? TradeOffer.fromJson(rawTrade) : null;
+
+    final rawPendingMortgages =
+        snapshot['pendingMortgageTransfers'] as List<dynamic>? ?? <dynamic>[];
+    _pendingMortgageTransfers = rawPendingMortgages
+        .whereType<Map<String, dynamic>>()
+        .map(PendingMortgageTransfer.fromJson)
+        .toList();
+    _mortgageTransferBatchTotal =
+        (snapshot['mortgageTransferBatchTotal'] as int?) ??
+            _pendingMortgageTransfers.length;
+    final afterMortIdx = (snapshot['phaseAfterMortgageTransfers'] as int?) ??
+        TurnPhase.waitingForRoll.index;
+    _phaseAfterMortgageTransfers = TurnPhase
+        .values[afterMortIdx.clamp(0, TurnPhase.values.length - 1)];
+    _advanceTurnAfterMortgageTransfers =
+        (snapshot['advanceTurnAfterMortgageTransfers'] as bool?) ?? false;
 
     final rawRollOff = snapshot['rollOff'] as Map<String, dynamic>?;
     _rollOffState = rawRollOff != null
@@ -1191,6 +1292,17 @@ class GameViewModel extends ChangeNotifier {
           declineActiveTrade();
         }
         return;
+      case 'counter_trade':
+        if (_phase == TurnPhase.awaitingTradeResponse &&
+            _activeTradeOffer?.recipientId == playerId &&
+            action.payload != null) {
+          final parsed = TradeOffer.fromJson(action.payload!);
+          if (parsed.proposerId == playerId &&
+              parsed.recipientId == _activeTradeOffer!.proposerId) {
+            counterActiveTrade(parsed);
+          }
+        }
+        return;
       case 'cancel_trade':
         if (_phase == TurnPhase.awaitingTradeResponse &&
             _activeTradeOffer?.proposerId == playerId) {
@@ -1200,6 +1312,14 @@ class GameViewModel extends ChangeNotifier {
       case 'propose_trade':
         if (currentPlayer?.id == playerId && action.payload != null) {
           proposeTrade(TradeOffer.fromJson(action.payload!));
+        }
+        return;
+      case 'resolve_mortgage_transfer':
+        if (_phase == TurnPhase.resolvingMortgageTransfer &&
+            activeMortgageTransfer?.ownerId == playerId) {
+          resolvePendingMortgageTransfer(
+            unmortgageNow: (action.amount ?? 0) > 0,
+          );
         }
         return;
     }
@@ -1300,6 +1420,10 @@ class GameViewModel extends ChangeNotifier {
   void _resumeBotControlIfNeeded() {
     if (_phase == TurnPhase.determiningOrder) {
       _scheduleBotRollOffIfNeeded();
+      return;
+    }
+    if (_phase == TurnPhase.resolvingMortgageTransfer) {
+      _scheduleBotMortgageTransferIfNeeded();
       return;
     }
     if (_phase == TurnPhase.auction) {
@@ -2883,6 +3007,75 @@ class GameViewModel extends ChangeNotifier {
     _resumeBotAfterTradeIfNeeded();
   }
 
+  /// Sends a modified counter-offer back to the previous proposer, flipping
+  /// `proposerId` and `recipientId` while staying in `awaitingTradeResponse`.
+  bool counterActiveTrade(TradeOffer counterOffer) {
+    if (_isMultiplayer && !_isMultiplayerHost) {
+      if (!canRespondToActiveTrade) return false;
+      _onSendRemoteAction?.call(
+        RemotePlayerAction(
+          type: 'counter_trade',
+          payload: counterOffer.toJson(),
+        ),
+      );
+      return true;
+    }
+
+    final currentOffer = _activeTradeOffer;
+    if (_phase != TurnPhase.awaitingTradeResponse || currentOffer == null) {
+      return false;
+    }
+    if (counterOffer.proposerId != currentOffer.recipientId ||
+        counterOffer.recipientId != currentOffer.proposerId) {
+      return false;
+    }
+
+    final normalized = TradeOffer(
+      proposerId: counterOffer.proposerId,
+      recipientId: counterOffer.recipientId,
+      offeredTileIndices: List<int>.of(counterOffer.offeredTileIndices),
+      requestedTileIndices: List<int>.of(counterOffer.requestedTileIndices),
+      offeredCash: counterOffer.offeredCash,
+      requestedCash: counterOffer.requestedCash,
+      offeredJailCards: counterOffer.offeredJailCards,
+      requestedJailCards: counterOffer.requestedJailCards,
+      counterRound: currentOffer.counterRound + 1,
+    );
+    if (!isTradeOfferValid(normalized)) return false;
+
+    final proposer = playerById(normalized.proposerId)!;
+    final recipient = playerById(normalized.recipientId)!;
+    _activeTradeOffer = normalized;
+
+    _emitBanner(
+      tag: 'ВСТРЕЧНОЕ ПРЕДЛОЖЕНИЕ',
+      title: '${proposer.name} изменил условия!',
+      subtitle:
+          'Раунд переговоров #${normalized.counterRound} • Ждём ответа от ${recipient.name}',
+      tone: ConsoleBannerTone.deal,
+    );
+
+    final summary = _describeTradeSummary(
+      proposerName: proposer.name,
+      recipientName: recipient.name,
+      offer: normalized,
+    );
+    _recordEvent(
+      actor: proposer,
+      category: ChronicleCategory.purchase,
+      title: 'Встречное предложение от ${proposer.name}',
+      details:
+          'Контр-оффер (раунд #${normalized.counterRound}) для ${recipient.name}: $summary',
+      balanceAfter: proposer.cash,
+    );
+
+    _safeNotify();
+    if (recipient.isBot) {
+      _scheduleBotTradeResponse(recipient, normalized);
+    }
+    return true;
+  }
+
   void _executeAcceptedTrade(TradeOffer offer) {
     final proposer = playerById(offer.proposerId)!;
     final recipient = playerById(offer.recipientId)!;
@@ -2910,17 +3103,35 @@ class GameViewModel extends ChangeNotifier {
     _updatePlayer(updatedProposer);
     _updatePlayer(updatedRecipient);
 
+    final pendingMortgages = <PendingMortgageTransfer>[];
     for (final idx in offer.offeredTileIndices) {
-      _properties[idx] =
-          propertyStateOf(idx).copyWith(ownerId: updatedRecipient.id);
+      final prevState = propertyStateOf(idx);
+      _properties[idx] = prevState.copyWith(ownerId: updatedRecipient.id);
+      if (prevState.isMortgaged) {
+        pendingMortgages.add(
+          PendingMortgageTransfer(
+            ownerId: updatedRecipient.id,
+            tileIndex: idx,
+            source: MortgageTransferSource.trade,
+          ),
+        );
+      }
     }
     for (final idx in offer.requestedTileIndices) {
-      _properties[idx] =
-          propertyStateOf(idx).copyWith(ownerId: updatedProposer.id);
+      final prevState = propertyStateOf(idx);
+      _properties[idx] = prevState.copyWith(ownerId: updatedProposer.id);
+      if (prevState.isMortgaged) {
+        pendingMortgages.add(
+          PendingMortgageTransfer(
+            ownerId: updatedProposer.id,
+            tileIndex: idx,
+            source: MortgageTransferSource.trade,
+          ),
+        );
+      }
     }
 
     _activeTradeOffer = null;
-    _phase = _phaseBeforeTrade;
 
     final newMonoProposer = DistrictGroup.values
         .where(
@@ -2946,7 +3157,8 @@ class GameViewModel extends ChangeNotifier {
       _emitBanner(
         tag: 'МОНОПОЛИЯ ПО СДЕЛКЕ!',
         title: '${monoOwner.name} собрал «${monoGroup.title}»',
-        subtitle: 'Сделка между ${updatedProposer.name} и ${updatedRecipient.name}',
+        subtitle:
+            'Сделка между ${updatedProposer.name} и ${updatedRecipient.name}',
         tone: ConsoleBannerTone.monopoly,
       );
     } else {
@@ -2972,6 +3184,16 @@ class GameViewModel extends ChangeNotifier {
       balanceAfter: updatedProposer.cash,
     );
 
+    if (pendingMortgages.isNotEmpty) {
+      _startPendingMortgageTransfers(
+        pendingMortgages,
+        phaseAfter: _phaseBeforeTrade,
+        advanceTurnAfter: false,
+      );
+      return;
+    }
+
+    _phase = _phaseBeforeTrade;
     _persistState();
     _safeNotify();
     _resumeBotAfterTradeIfNeeded();
@@ -3020,10 +3242,63 @@ class GameViewModel extends ChangeNotifier {
       final evaluation = evaluateTradeForBot(bot.id, offer);
       if (evaluation.accepted) {
         acceptActiveTrade();
-      } else {
-        declineActiveTrade(customReason: evaluation.reason);
+        return;
       }
+
+      final smartCounter = _tryBuildBotCounterOffer(bot, offer);
+      if (smartCounter != null && counterActiveTrade(smartCounter)) {
+        return;
+      }
+      declineActiveTrade(customReason: evaluation.reason);
     });
+  }
+
+  /// If [offer] is fairly close to AI's threshold (shortfall <= 80 млн) on the
+  /// initial round, builds a reasonable cash-adjusted counter-offer from [bot].
+  TradeOffer? _tryBuildBotCounterOffer(Player bot, TradeOffer offer) {
+    if (offer.counterRound >= 1) return null;
+    final proposer = playerById(offer.proposerId);
+    if (proposer == null || proposer.isBankrupt) return null;
+
+    for (var delta = 10; delta <= 80; delta += 10) {
+      final reduceBotCash = min(offer.requestedCash, delta);
+      final newRequestedFromBot = offer.requestedCash - reduceBotCash;
+      final extraFromProposer = delta - reduceBotCash;
+      final newOfferedByProposer = offer.offeredCash + extraFromProposer;
+
+      if (proposer.cash - newOfferedByProposer < 50) {
+        break;
+      }
+
+      final hypotheticalFromProposer = TradeOffer(
+        proposerId: proposer.id,
+        recipientId: bot.id,
+        offeredTileIndices: offer.offeredTileIndices,
+        requestedTileIndices: offer.requestedTileIndices,
+        offeredCash: newOfferedByProposer,
+        requestedCash: newRequestedFromBot,
+        offeredJailCards: offer.offeredJailCards,
+        requestedJailCards: offer.requestedJailCards,
+      );
+
+      if (evaluateTradeForBot(bot.id, hypotheticalFromProposer).accepted) {
+        final counterFromBot = TradeOffer(
+          proposerId: bot.id,
+          recipientId: proposer.id,
+          offeredTileIndices: List<int>.of(offer.requestedTileIndices),
+          requestedTileIndices: List<int>.of(offer.offeredTileIndices),
+          offeredCash: newRequestedFromBot,
+          requestedCash: newOfferedByProposer,
+          offeredJailCards: offer.requestedJailCards,
+          requestedJailCards: offer.offeredJailCards,
+          counterRound: offer.counterRound + 1,
+        );
+        if (isTradeOfferValid(counterFromBot)) {
+          return counterFromBot;
+        }
+      }
+    }
+    return null;
   }
 
   /// Strategic trade evaluator for AI opponents.
@@ -3054,7 +3329,9 @@ class GameViewModel extends ChangeNotifier {
     for (final idx in offer.offeredTileIndices) {
       final tile = tiles[idx];
       final st = propertyStateOf(idx);
-      final baseVal = st.isMortgaged ? tile.mortgageValue : tile.price;
+      final baseVal = st.isMortgaged
+          ? (tile.mortgageValue - tile.mortgageTransferFee)
+          : tile.price;
       valueReceived += baseVal;
 
       if (tile.group != null) {
@@ -3316,6 +3593,233 @@ class GameViewModel extends ChangeNotifier {
     }
   }
 
+  void _startPendingMortgageTransfers(
+    List<PendingMortgageTransfer> transfers, {
+    required TurnPhase phaseAfter,
+    required bool advanceTurnAfter,
+  }) {
+    if (transfers.isEmpty) return;
+    _pendingMortgageTransfers = List<PendingMortgageTransfer>.of(transfers);
+    _mortgageTransferBatchTotal = transfers.length;
+    _phaseAfterMortgageTransfers = phaseAfter;
+    _advanceTurnAfterMortgageTransfers = advanceTurnAfter;
+    _phase = TurnPhase.resolvingMortgageTransfer;
+    _selectedTileIndex = transfers.first.tileIndex;
+
+    final firstOwner = playerById(transfers.first.ownerId);
+    final firstTile = tiles[transfers.first.tileIndex];
+    _emitBanner(
+      tag: 'ПЕРЕДАЧА ЗАЛОГА (10%)',
+      title: '«${firstTile.shortName}» → ${firstOwner?.name ?? "Игрок"}',
+      subtitle:
+          'Выкупить сразу (${firstTile.unmortgageCost} млн) или комиссия 10% (${firstTile.mortgageTransferFee} млн)',
+      tone: ConsoleBannerTone.info,
+    );
+
+    _safeNotify();
+    _scheduleBotMortgageTransferIfNeeded();
+  }
+
+  /// Resolves the active [PendingMortgageTransfer] according to the classic
+  /// Monopoly 10% mortgaged-property transfer rule:
+  /// - [unmortgageNow] == `true`: pay principal + 10% (`tile.unmortgageCost`)
+  ///   immediately and clear the mortgage without paying 10% twice.
+  /// - [unmortgageNow] == `false`: pay only the 10% bank transfer commission
+  ///   (`tile.mortgageTransferFee`) now and keep the property mortgaged.
+  bool resolvePendingMortgageTransfer({required bool unmortgageNow}) {
+    if (_isMultiplayer && !_isMultiplayerHost) {
+      if (!canControlMortgageTransfer) return false;
+      _onSendRemoteAction?.call(
+        RemotePlayerAction(
+          type: 'resolve_mortgage_transfer',
+          amount: unmortgageNow ? 1 : 0,
+        ),
+      );
+      return true;
+    }
+
+    if (_phase != TurnPhase.resolvingMortgageTransfer ||
+        _pendingMortgageTransfers.isEmpty) {
+      return false;
+    }
+
+    final item = _pendingMortgageTransfers.first;
+    var owner = playerById(item.ownerId);
+    final tile = tiles[item.tileIndex];
+    final propState = propertyStateOf(item.tileIndex);
+
+    if (owner == null || owner.isBankrupt || !propState.isMortgaged) {
+      _pendingMortgageTransfers.removeAt(0);
+      _advanceOrFinishMortgageTransfers();
+      return true;
+    }
+
+    if (unmortgageNow) {
+      if (owner.cash < tile.unmortgageCost) {
+        return false;
+      }
+      owner = owner.copyWith(cash: owner.cash - tile.unmortgageCost);
+      _updatePlayer(owner);
+      _properties[tile.index] = propState.copyWith(isMortgaged: false);
+
+      final sourceText = item.source == MortgageTransferSource.trade
+          ? 'полученный по сделке'
+          : 'перешедший от банкрота';
+      _recordEvent(
+        actor: owner,
+        category: ChronicleCategory.purchase,
+        title: 'Сразу выкуплен залог: «${tile.name}»',
+        details:
+            '${owner.name} сразу погасил залог и 10% комиссии банка (${tile.unmortgageCost} млн) за объект, $sourceText. Рента снова активна!',
+        amountBadge: '-${tile.unmortgageCost} млн',
+        isPositiveAmount: false,
+        balanceAfter: owner.cash,
+        tileIndex: tile.index,
+      );
+    } else {
+      final fee = tile.mortgageTransferFee;
+      final updatedCash = owner.cash - fee;
+      owner = owner.copyWith(cash: updatedCash);
+      _updatePlayer(owner);
+
+      if (updatedCash < 0 &&
+          (owner.id != currentPlayer?.id ||
+              _advanceTurnAfterMortgageTransfers)) {
+        _autoRaiseCashForPlayer(owner.id);
+        owner = playerById(owner.id)!;
+        if (owner.cash < 0) {
+          owner = owner.copyWith(cash: 0);
+          _updatePlayer(owner);
+        }
+      }
+
+      final sourceText = item.source == MortgageTransferSource.trade
+          ? 'по сделке'
+          : 'от обанкротившегося должника';
+      _recordEvent(
+        actor: owner,
+        category: ChronicleCategory.tax,
+        title: 'Комиссия 10% за залог: «${tile.name}»',
+        details:
+            '${owner.name} оставил объект ($sourceText) в залоге и уплатил банку 10% комиссии за переоформление ($fee млн). Позже выкуп составит ${tile.unmortgageCost} млн.',
+        amountBadge: '-$fee млн',
+        isPositiveAmount: false,
+        balanceAfter: owner.cash,
+        tileIndex: tile.index,
+      );
+    }
+
+    _pendingMortgageTransfers.removeAt(0);
+    _advanceOrFinishMortgageTransfers();
+    return true;
+  }
+
+  void _advanceOrFinishMortgageTransfers() {
+    if (_pendingMortgageTransfers.isNotEmpty) {
+      final next = _pendingMortgageTransfers.first;
+      _selectedTileIndex = next.tileIndex;
+      _safeNotify();
+      _scheduleBotMortgageTransferIfNeeded();
+      return;
+    }
+
+    _mortgageTransferBatchTotal = 0;
+    final shouldAdvance = _advanceTurnAfterMortgageTransfers;
+    final nextPhase = _phaseAfterMortgageTransfers;
+    _advanceTurnAfterMortgageTransfers = false;
+
+    if (shouldAdvance) {
+      _advanceToNextPlayer();
+      return;
+    }
+
+    final active = currentPlayer;
+    if (active != null && active.cash < 0) {
+      _pendingCreditorId = null;
+      _enterDebtOrBankruptcy();
+      return;
+    }
+
+    _phase = nextPhase;
+    _persistState();
+    _safeNotify();
+    _resumeBotAfterTradeIfNeeded();
+  }
+
+  void _autoRaiseCashForPlayer(String playerId) {
+    var target = playerById(playerId);
+    if (target == null || target.cash >= 0) return;
+
+    var soldSomething = true;
+    while (target!.cash < 0 && soldSomething) {
+      soldSomething = false;
+      for (final tile in tiles.reversed) {
+        if (canSellBuildingOn(tile.index, target!.id)) {
+          final st = propertyStateOf(tile.index);
+          final refund = tile.houseCost ~/ 2;
+          _properties[tile.index] = st.copyWith(level: st.level - 1);
+          target = target.copyWith(cash: target.cash + refund);
+          _updatePlayer(target);
+          soldSomething = true;
+          if (target.cash >= 0) break;
+        }
+      }
+    }
+
+    final owned = ownedPropertiesOf(target.id)
+      ..sort((a, b) => a.price.compareTo(b.price));
+    for (final tile in owned) {
+      if (target!.cash >= 0) break;
+      if (canMortgage(tile.index, target.id)) {
+        final st = propertyStateOf(tile.index);
+        _properties[tile.index] = st.copyWith(isMortgaged: true);
+        target = target.copyWith(cash: target.cash + tile.mortgageValue);
+        _updatePlayer(target);
+      }
+    }
+  }
+
+  void _scheduleBotMortgageTransferIfNeeded() {
+    if (_phase != TurnPhase.resolvingMortgageTransfer ||
+        _pendingMortgageTransfers.isEmpty) {
+      return;
+    }
+    final activeItem = _pendingMortgageTransfers.first;
+    final bot = playerById(activeItem.ownerId);
+    if (bot == null || !bot.isBot || bot.isBankrupt) return;
+
+    final gen = _sessionGeneration;
+    final expectedOwnerId = activeItem.ownerId;
+    final expectedTileIdx = activeItem.tileIndex;
+    final expectedRemaining = _pendingMortgageTransfers.length;
+
+    Future<void>(() async {
+      if (enableAnimations) {
+        await Future<void>.delayed(const Duration(milliseconds: 520));
+      }
+      if (!_isValidSession(gen) ||
+          _phase != TurnPhase.resolvingMortgageTransfer ||
+          _pendingMortgageTransfers.length != expectedRemaining) {
+        return;
+      }
+      final currentItem = _pendingMortgageTransfers.first;
+      if (currentItem.ownerId != expectedOwnerId ||
+          currentItem.tileIndex != expectedTileIdx) {
+        return;
+      }
+      final liveBot = playerById(expectedOwnerId);
+      if (liveBot == null || !liveBot.isBot || liveBot.isBankrupt) return;
+
+      final tile = tiles[expectedTileIdx];
+      final ownsFull =
+          tile.group != null && ownsFullDistrict(liveBot.id, tile.group!);
+      final safetyReserve = ownsFull ? 90 : 180;
+      final shouldUnmortgageNow =
+          liveBot.cash >= tile.unmortgageCost + safetyReserve;
+      resolvePendingMortgageTransfer(unmortgageNow: shouldUnmortgageNow);
+    });
+  }
+
   void declareBankruptcy() {
     if (_isMultiplayer && !_isMultiplayerHost) {
       if (!canControlCurrentTurn) return;
@@ -3326,6 +3830,7 @@ class GameViewModel extends ChangeNotifier {
     if (actor == null) return;
     final creditor = playerById(_pendingCreditorId);
     var transferredCount = 0;
+    final inheritedMortgaged = <PendingMortgageTransfer>[];
 
     for (final entry in _properties.entries.toList()) {
       final state = entry.value;
@@ -3347,6 +3852,15 @@ class GameViewModel extends ChangeNotifier {
           ownerId: creditor.id,
           level: 0,
         );
+        if (state.isMortgaged) {
+          inheritedMortgaged.add(
+            PendingMortgageTransfer(
+              ownerId: creditor.id,
+              tileIndex: entry.key,
+              source: MortgageTransferSource.bankruptcy,
+            ),
+          );
+        }
       } else {
         _properties[entry.key] = PropertyState(tileIndex: entry.key);
       }
@@ -3388,6 +3902,15 @@ class GameViewModel extends ChangeNotifier {
       _storageService.clearSavedGame();
       _hasSavedSession = false;
       _safeNotify();
+      return;
+    }
+
+    if (inheritedMortgaged.isNotEmpty) {
+      _startPendingMortgageTransfers(
+        inheritedMortgaged,
+        phaseAfter: TurnPhase.waitingForRoll,
+        advanceTurnAfter: true,
+      );
       return;
     }
 
@@ -3488,6 +4011,9 @@ class GameViewModel extends ChangeNotifier {
     _activeEventCard = null;
     _auctionState = null;
     _activeTradeOffer = null;
+    _pendingMortgageTransfers = <PendingMortgageTransfer>[];
+    _mortgageTransferBatchTotal = 0;
+    _advanceTurnAfterMortgageTransfers = false;
     _pendingCreditorId = null;
     _phase = TurnPhase.waitingForRoll;
     _selectedTileIndex = currentPlayer?.position ?? 0;
@@ -3719,6 +4245,7 @@ class GameViewModel extends ChangeNotifier {
     if (_isMultiplayer) return;
     if (_phase == TurnPhase.setup ||
         _phase == TurnPhase.determiningOrder ||
+        _phase == TurnPhase.resolvingMortgageTransfer ||
         _phase == TurnPhase.gameOver) {
       return;
     }
@@ -3833,7 +4360,7 @@ class GameViewModel extends ChangeNotifier {
       return;
     }
     final key =
-        '${awaited.id}|${_phase.index}|$_turnNumber|${awaited.cash}|${awaited.jailFreeCards}|$usedCityBranches|$usedCityCenters|${_auctionState?.currentBid ?? -1}|${_auctionState?.passedIds.length ?? 0}|${_activeTradeOffer?.proposerId ?? ""}|${_rollOffState?.round ?? 0}|${_rollOffState?.activeRollerId ?? ""}';
+        '${awaited.id}|${_phase.index}|$_turnNumber|${awaited.cash}|${awaited.jailFreeCards}|$usedCityBranches|$usedCityCenters|${_auctionState?.currentBid ?? -1}|${_auctionState?.passedIds.length ?? 0}|${_activeTradeOffer?.proposerId ?? ""}|${_activeTradeOffer?.counterRound ?? 0}|${_pendingMortgageTransfers.length}|${activeMortgageTransfer?.ownerId ?? ""}|${activeMortgageTransfer?.tileIndex ?? -1}|${_rollOffState?.round ?? 0}|${_rollOffState?.activeRollerId ?? ""}';
     if (key != _trackedAwaitedKey) {
       _trackedAwaitedKey = key;
       _armHostInactivityDeadline();

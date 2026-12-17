@@ -6,6 +6,7 @@ import '../../../../data/services/pwa_install_service.dart';
 import '../../../../data/services/settings_service.dart';
 import '../../../../domain/models/chronicle_entry.dart';
 import '../../../../domain/models/event_card.dart';
+import '../../../../domain/models/multiplayer_models.dart';
 import '../../../../domain/models/player.dart';
 import '../../../core/app_theme.dart';
 import '../../../core/widgets/game_ui_kit.dart';
@@ -15,6 +16,7 @@ import 'auction_overlay.dart';
 import 'chronicle_sheet.dart';
 import 'console_banner_overlay.dart';
 import 'main_menu_view.dart';
+import 'mortgage_transfer_overlay.dart';
 import 'multiplayer_lobby_view.dart';
 import 'player_portfolio_sheet.dart';
 import 'pwa_install_sheet.dart';
@@ -39,12 +41,14 @@ class GameScreen extends StatefulWidget {
     required this.pwaService,
     required this.settingsService,
     required this.multiplayerService,
+    this.initialInviteRoomCode,
   });
 
   final GameViewModel viewModel;
   final PwaInstallService pwaService;
   final SettingsService settingsService;
   final MultiplayerService multiplayerService;
+  final String? initialInviteRoomCode;
 
   @override
   State<GameScreen> createState() => _GameScreenState();
@@ -53,6 +57,7 @@ class GameScreen extends StatefulWidget {
 class _GameScreenState extends State<GameScreen> {
   late final BelyMonopolyGame _flameGame;
   _MenuSection _section = _MenuSection.mainMenu;
+  bool _handledInitialInviteRoute = false;
 
   @override
   void initState() {
@@ -73,6 +78,7 @@ class _GameScreenState extends State<GameScreen> {
   @override
   void dispose() {
     widget.viewModel.pauseTimersOnScreenDispose();
+    widget.multiplayerService.pauseTimersOnScreenDispose();
     super.dispose();
   }
 
@@ -98,6 +104,17 @@ class _GameScreenState extends State<GameScreen> {
       ]),
       builder: (context, _) {
         if (widget.viewModel.phase == TurnPhase.setup) {
+          final mpStatus = widget.multiplayerService.status;
+          final shouldAutoShowMultiplayer = mpStatus ==
+                  MultiplayerStatus.connecting ||
+              mpStatus == MultiplayerStatus.inLobby ||
+              (!_handledInitialInviteRoute &&
+                  widget.initialInviteRoomCode != null);
+          if (shouldAutoShowMultiplayer && _section == _MenuSection.mainMenu) {
+            _handledInitialInviteRoute = true;
+            _section = _MenuSection.multiplayer;
+          }
+
           Widget menuScreen;
           if (_section == _MenuSection.settings) {
             menuScreen = SettingsView(
@@ -108,8 +125,11 @@ class _GameScreenState extends State<GameScreen> {
             menuScreen = MultiplayerLobbyView(
               multiplayerService: widget.multiplayerService,
               settingsService: widget.settingsService,
-              onBackToMainMenu: () =>
-                  setState(() => _section = _MenuSection.mainMenu),
+              initialRoomCode: widget.initialInviteRoomCode,
+              onBackToMainMenu: () => setState(() {
+                _handledInitialInviteRoute = true;
+                _section = _MenuSection.mainMenu;
+              }),
             );
           } else if (_section == _MenuSection.singlePlayer) {
             menuScreen = SetupLobbyView(
@@ -211,6 +231,13 @@ class _GameScreenState extends State<GameScreen> {
                 Positioned.fill(
                   child: IncomingTradeOverlayCard(viewModel: widget.viewModel),
                 ),
+              if (widget.viewModel.phase ==
+                      TurnPhase.resolvingMortgageTransfer &&
+                  widget.viewModel.activeMortgageTransfer != null)
+                Positioned.fill(
+                  child:
+                      MortgageTransferOverlayCard(viewModel: widget.viewModel),
+                ),
               if (widget.viewModel.phase == TurnPhase.gameOver)
                 Positioned.fill(child: _buildVictoryOverlay(context)),
               Positioned.fill(
@@ -264,6 +291,13 @@ class _GameScreenState extends State<GameScreen> {
                   widget.viewModel.activeTradeOffer != null)
                 Positioned.fill(
                   child: IncomingTradeOverlayCard(viewModel: widget.viewModel),
+                ),
+              if (widget.viewModel.phase ==
+                      TurnPhase.resolvingMortgageTransfer &&
+                  widget.viewModel.activeMortgageTransfer != null)
+                Positioned.fill(
+                  child:
+                      MortgageTransferOverlayCard(viewModel: widget.viewModel),
                 ),
               if (widget.viewModel.phase == TurnPhase.gameOver)
                 Positioned.fill(child: _buildVictoryOverlay(context)),
@@ -1148,6 +1182,7 @@ class _GameScreenState extends State<GameScreen> {
       TurnPhase.awaitingBuyDecision => 'Свободный объект',
       TurnPhase.auction => 'Городской аукцион',
       TurnPhase.awaitingTradeResponse => 'Переговоры',
+      TurnPhase.resolvingMortgageTransfer => 'Комиссия 10% за залог',
       TurnPhase.showingEventCard => 'Событие города',
       TurnPhase.resolvingDebt => 'Погашение долга',
       TurnPhase.readyToEndTurn => 'Управление активами',
@@ -1416,6 +1451,45 @@ class _GameScreenState extends State<GameScreen> {
                 myResponse
                     ? 'Вам предложена сделка — выберите решение на экране'
                     : 'Переговоры по сделке...',
+                style: const TextStyle(fontWeight: FontWeight.w800),
+              ),
+            ),
+            if (vm.isMultiplayer && vm.turnRemainingSeconds != null) ...<Widget>[
+              const SizedBox(width: 8),
+              _buildInactivityCountdownPill(vm.turnRemainingSeconds!),
+            ],
+          ],
+        ),
+      );
+    }
+
+    if (vm.phase == TurnPhase.resolvingMortgageTransfer) {
+      final myChoice = vm.canControlMortgageTransfer;
+      final ownerName = vm.activeMortgageTransferPlayer?.name ?? '...';
+      return Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+        decoration: BoxDecoration(
+          color: AppTheme.surfaceElevated,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: myChoice ? AppTheme.amberLight : Colors.white12,
+          ),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: <Widget>[
+            Icon(
+              Icons.account_balance_rounded,
+              size: 18,
+              color: myChoice ? AppTheme.amberLight : AppTheme.goldLight,
+            ),
+            const SizedBox(width: 10),
+            Flexible(
+              child: Text(
+                myChoice
+                    ? 'Передача залога: выберите выкуп или комиссию 10% на экране'
+                    : 'Передача залога • выбирает $ownerName',
                 style: const TextStyle(fontWeight: FontWeight.w800),
               ),
             ),
@@ -1757,6 +1831,7 @@ class _GameScreenState extends State<GameScreen> {
       case TurnPhase.determiningOrder:
       case TurnPhase.auction:
       case TurnPhase.awaitingTradeResponse:
+      case TurnPhase.resolvingMortgageTransfer:
       case TurnPhase.setup:
       case TurnPhase.gameOver:
         return const SizedBox.shrink();

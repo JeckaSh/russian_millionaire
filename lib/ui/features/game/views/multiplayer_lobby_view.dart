@@ -2,11 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../../../data/services/multiplayer_service.dart';
+import '../../../../data/services/room_invite_helper.dart';
 import '../../../../data/services/settings_service.dart';
+import '../../../../data/services/web_platform_bridge.dart';
 import '../../../../domain/models/multiplayer_models.dart';
 import '../../../../domain/models/player.dart';
 import '../../../core/app_theme.dart';
 import '../../../core/widgets/game_ui_kit.dart';
+import '../../../core/widgets/qr_code_view.dart';
 
 class MultiplayerLobbyView extends StatefulWidget {
   const MultiplayerLobbyView({
@@ -14,11 +17,13 @@ class MultiplayerLobbyView extends StatefulWidget {
     required this.multiplayerService,
     required this.settingsService,
     required this.onBackToMainMenu,
+    this.initialRoomCode,
   });
 
   final MultiplayerService multiplayerService;
   final SettingsService settingsService;
   final VoidCallback onBackToMainMenu;
+  final String? initialRoomCode;
 
   @override
   State<MultiplayerLobbyView> createState() => _MultiplayerLobbyViewState();
@@ -27,6 +32,15 @@ class MultiplayerLobbyView extends StatefulWidget {
 class _MultiplayerLobbyViewState extends State<MultiplayerLobbyView> {
   final TextEditingController _codeController = TextEditingController();
   int _initialMaxPlayers = 4;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.initialRoomCode != null &&
+        widget.initialRoomCode!.trim().isNotEmpty) {
+      _codeController.text = widget.initialRoomCode!.trim();
+    }
+  }
 
   @override
   void dispose() {
@@ -60,13 +74,148 @@ class _MultiplayerLobbyViewState extends State<MultiplayerLobbyView> {
 
   Future<void> _pasteRoomCodeFromClipboard() async {
     final data = await Clipboard.getData(Clipboard.kTextPlain);
-    final raw = data?.text ?? '';
-    final digits = raw.replaceAll(RegExp(r'[^0-9]'), '');
+    final raw = (data?.text ?? '').trim();
+    if (raw.isEmpty) return;
+
+    final parsedUri = Uri.tryParse(raw);
+    final fromInviteUrl = parsedUri != null
+        ? RoomInviteLinkHelper.extractRoomCodeFromUri(parsedUri)
+        : null;
+    final digits = fromInviteUrl ?? raw.replaceAll(RegExp(r'[^0-9]'), '');
     if (digits.isEmpty) return;
     setState(() {
       _codeController.text =
           digits.length > 6 ? digits.substring(0, 6) : digits;
     });
+  }
+
+  Future<void> _shareInviteLink(BuildContext context, String code) async {
+    final inviteUrl = RoomInviteLinkHelper.buildInviteUrl(code);
+    final shared = await webPlatformBridge.shareInviteLink(
+      title: 'Белый: Монополия — комната $code',
+      text:
+          'Присоединяйся к сетевой партии «Белый: Монополия»! Код комнаты: $code',
+      url: inviteUrl,
+    );
+    if (!shared) {
+      await Clipboard.setData(ClipboardData(text: inviteUrl));
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Ссылка-приглашение скопирована: $inviteUrl'),
+          duration: const Duration(seconds: 3),
+        ),
+      );
+    }
+  }
+
+  void _showRoomQrDialog(BuildContext context, String code) {
+    final inviteUrl = RoomInviteLinkHelper.buildInviteUrl(code);
+    showDialog<void>(
+      context: context,
+      builder: (dialogCtx) {
+        return Dialog(
+          backgroundColor: Colors.transparent,
+          insetPadding:
+              const EdgeInsets.symmetric(horizontal: 18, vertical: 24),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 380),
+            child: GlassPanel(
+              highlighted: true,
+              accentColor: AppTheme.gold,
+              padding: const EdgeInsets.all(20),
+              borderRadius: 24,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Row(
+                      children: <Widget>[
+                        const Icon(
+                          Icons.qr_code_2_rounded,
+                          color: AppTheme.goldLight,
+                          size: 24,
+                        ),
+                        const SizedBox(width: 8),
+                        const Expanded(
+                          child: Text(
+                            'QR-код приглашения',
+                            style: TextStyle(
+                              fontSize: 17.5,
+                              fontWeight: FontWeight.w900,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          tooltip: 'Закрыть',
+                          onPressed: () => Navigator.of(dialogCtx).pop(),
+                          icon: const Icon(Icons.close_rounded),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Комната ${_formatSixDigitCode(code)} • Наведите камеру смартфона, чтобы войти без ввода цифр',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontSize: 12.2,
+                        height: 1.3,
+                        color: AppTheme.mutedText,
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    QrCodeView(
+                      data: inviteUrl,
+                      dimension: 220,
+                    ),
+                    const SizedBox(height: 14),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AppTheme.bgDark.withValues(alpha: 0.7),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: Colors.white12),
+                      ),
+                      child: SelectableText(
+                        inviteUrl,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          fontSize: 11.3,
+                          color: AppTheme.goldLight,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    GameActionButton(
+                      label: 'Скопировать ссылку',
+                      icon: Icons.link_rounded,
+                      variant: GameButtonVariant.primary,
+                      expand: true,
+                      onPressed: () {
+                        Clipboard.setData(ClipboardData(text: inviteUrl));
+                        Navigator.of(dialogCtx).pop();
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Ссылка-приглашение скопирована'),
+                            duration: Duration(seconds: 2),
+                          ),
+                        );
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
   }
 
   Future<void> _handleBack() async {
@@ -468,19 +617,43 @@ class _MultiplayerLobbyViewState extends State<MultiplayerLobbyView> {
               ),
               const SizedBox(height: 12),
               GameActionButton(
-                label: 'Скопировать 6-значный код',
-                icon: Icons.copy_rounded,
-                variant: GameButtonVariant.secondary,
-                compact: true,
-                onPressed: () {
-                  Clipboard.setData(ClipboardData(text: code));
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text('Код комнаты $code скопирован'),
-                      duration: const Duration(seconds: 2),
+                label: 'Поделиться ссылкой',
+                icon: Icons.share_rounded,
+                variant: GameButtonVariant.primary,
+                expand: true,
+                onPressed: () => _shareInviteLink(context, code),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: GameActionButton(
+                      label: 'QR-код',
+                      icon: Icons.qr_code_2_rounded,
+                      variant: GameButtonVariant.amber,
+                      compact: true,
+                      onPressed: () => _showRoomQrDialog(context, code),
                     ),
-                  );
-                },
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: GameActionButton(
+                      label: 'Копировать код',
+                      icon: Icons.copy_rounded,
+                      variant: GameButtonVariant.secondary,
+                      compact: true,
+                      onPressed: () {
+                        Clipboard.setData(ClipboardData(text: code));
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text('Код комнаты $code скопирован'),
+                            duration: const Duration(seconds: 2),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ],
               ),
               const SizedBox(height: 10),
               _buildConnectionStatusBadge(mp),
