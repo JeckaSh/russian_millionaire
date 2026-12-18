@@ -6,6 +6,9 @@ import '../../domain/models/player.dart';
 class SettingsService extends ChangeNotifier {
   static const String _nicknameKey = 'bely_monopoly_player_nickname_v1';
   static const String _tokenKey = 'bely_monopoly_preferred_token_v1';
+  static const String _matchesPlayedKey = 'bely_monopoly_stats_matches_v1';
+  static const String _matchesWonKey = 'bely_monopoly_stats_wins_v1';
+  static const String _highestNetWorthKey = 'bely_monopoly_stats_best_worth_v1';
   static const String defaultNickname = 'Игрок';
 
   String _nickname = defaultNickname;
@@ -13,6 +16,19 @@ class SettingsService extends ChangeNotifier {
 
   TokenKind _preferredToken = TokenKind.car;
   TokenKind get preferredToken => _preferredToken;
+
+  int _matchesPlayed = 0;
+  int get matchesPlayed => _matchesPlayed;
+
+  int _matchesWon = 0;
+  int get matchesWon => _matchesWon;
+
+  int _highestNetWorth = 0;
+  int get highestNetWorth => _highestNetWorth;
+
+  int get winRatePercent => _matchesPlayed <= 0
+      ? 0
+      : ((_matchesWon * 100) / _matchesPlayed).round().clamp(0, 100);
 
   bool _loaded = false;
   bool get isLoaded => _loaded;
@@ -32,6 +48,9 @@ class SettingsService extends ChangeNotifier {
         }
       }
     }
+    _matchesPlayed = prefs.getInt(_matchesPlayedKey) ?? 0;
+    _matchesWon = prefs.getInt(_matchesWonKey) ?? 0;
+    _highestNetWorth = prefs.getInt(_highestNetWorthKey) ?? 0;
     _loaded = true;
     notifyListeners();
   }
@@ -51,5 +70,36 @@ class SettingsService extends ChangeNotifier {
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_tokenKey, token.name);
+  }
+
+  Future<void> recordCompletedMatch({
+    required bool didWin,
+    required int finalNetWorth,
+  }) async {
+    _matchesPlayed += 1;
+    if (didWin) {
+      _matchesWon += 1;
+    }
+    if (finalNetWorth > _highestNetWorth) {
+      _highestNetWorth = finalNetWorth;
+    }
+    notifyListeners();
+
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt(_matchesPlayedKey, _matchesPlayed);
+    await prefs.setInt(_matchesWonKey, _matchesWon);
+    await prefs.setInt(_highestNetWorthKey, _highestNetWorth);
+  }
+
+  Future<void> resetProfileStats() async {
+    _matchesPlayed = 0;
+    _matchesWon = 0;
+    _highestNetWorth = 0;
+    notifyListeners();
+
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_matchesPlayedKey);
+    await prefs.remove(_matchesWonKey);
+    await prefs.remove(_highestNetWorthKey);
   }
 }

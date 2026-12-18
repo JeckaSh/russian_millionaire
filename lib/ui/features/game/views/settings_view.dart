@@ -73,224 +73,350 @@ class _SettingsViewState extends State<SettingsView> {
                 listenable: widget.settingsService,
                 builder: (context, _) {
                   final selectedToken = widget.settingsService.preferredToken;
-                  return ListView(
-                    padding: const EdgeInsets.fromLTRB(18, 10, 18, 20),
-                    children: <Widget>[
-                      Row(
-                        children: <Widget>[
-                          IconButton.filledTonal(
-                            tooltip: 'Назад в главное меню',
-                            onPressed: _handleBack,
-                            style: IconButton.styleFrom(
-                              backgroundColor: AppTheme.surfaceElevated,
-                              foregroundColor: AppTheme.ivory,
-                            ),
-                            icon: const Icon(Icons.arrow_back_rounded),
-                          ),
-                          const SizedBox(width: 12),
-                          const Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: <Widget>[
-                                Text(
-                                  'Настройки',
-                                  style: TextStyle(
-                                    fontSize: 21,
-                                    fontWeight: FontWeight.w900,
-                                  ),
-                                ),
-                                Text(
-                                  'Профиль игрока и выбор фишки',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: AppTheme.mutedText,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          TextButton.icon(
-                            onPressed: () => showRulesGuideSheet(context),
-                            icon: const Icon(
-                              Icons.menu_book_rounded,
-                              size: 17,
-                            ),
-                            label: const Text('Правила'),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      GlassPanel(
-                        padding: const EdgeInsets.all(15),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                  return SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(18, 8, 18, 16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: <Widget>[
+                        Row(
                           children: <Widget>[
-                            Row(
-                              children: <Widget>[
-                                Container(
-                                  width: 44,
-                                  height: 44,
-                                  decoration: BoxDecoration(
-                                    color: AppTheme.gold.withValues(alpha: 0.2),
-                                    borderRadius: BorderRadius.circular(14),
-                                    border: Border.all(
-                                      color:
-                                          AppTheme.gold.withValues(alpha: 0.5),
-                                    ),
-                                  ),
-                                  child: Icon(
-                                    selectedToken.icon,
-                                    color: AppTheme.goldLight,
-                                    size: 23,
-                                  ),
-                                ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: <Widget>[
-                                      const Text(
-                                        'Профиль игрока',
-                                        style: TextStyle(
-                                          fontSize: 16.5,
-                                          fontWeight: FontWeight.w900,
-                                        ),
-                                      ),
-                                      Text(
-                                        'Сейчас: ${widget.settingsService.nickname} • Фишка «${selectedToken.label}»',
-                                        style: const TextStyle(
-                                          color: AppTheme.goldLight,
-                                          fontSize: 12.5,
-                                          fontWeight: FontWeight.w700,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 12),
-                            const Text(
-                              'Никнейм отображается на игровом столе, в сетевой комнате и в журнале событий.',
-                              style: TextStyle(
-                                color: AppTheme.mutedText,
-                                fontSize: 12.8,
-                                height: 1.35,
+                            IconButton.filledTonal(
+                              tooltip: 'Назад в главное меню',
+                              onPressed: _handleBack,
+                              style: IconButton.styleFrom(
+                                backgroundColor: AppTheme.surfaceElevated,
+                                foregroundColor: AppTheme.ivory,
                               ),
+                              icon: const Icon(Icons.arrow_back_rounded),
                             ),
-                            const SizedBox(height: 14),
-                            TextField(
-                              controller: _nicknameController,
-                              maxLength: 22,
-                              textInputAction: TextInputAction.done,
-                              onSubmitted: (_) => _saveNickname(),
-                              onChanged: (_) {
-                                if (_savedBannerVisible) {
-                                  setState(() => _savedBannerVisible = false);
-                                }
-                              },
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w800,
-                                fontSize: 15.5,
-                              ),
-                              decoration: InputDecoration(
-                                labelText: 'Ваш никнейм',
-                                hintText: 'Например, Инвестор Бельский',
-                                prefixIcon: const Icon(Icons.person_rounded),
-                                suffixIcon: IconButton(
-                                  tooltip: 'Очистить',
-                                  onPressed: () {
-                                    _nicknameController.clear();
-                                    setState(() => _savedBannerVisible = false);
-                                  },
-                                  icon: const Icon(
-                                    Icons.clear_rounded,
-                                    size: 19,
-                                  ),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            GameActionButton(
-                              label: 'Сохранить никнейм',
-                              icon: Icons.check_rounded,
-                              variant: GameButtonVariant.primary,
-                              expand: true,
-                              onPressed: _saveNickname,
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      GlassPanel(
-                        padding: const EdgeInsets.all(15),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: <Widget>[
-                            const Row(
-                              children: <Widget>[
-                                Icon(
-                                  Icons.token_rounded,
-                                  color: AppTheme.goldLight,
-                                  size: 20,
-                                ),
-                                SizedBox(width: 9),
-                                Expanded(
-                                  child: Text(
-                                    'Фишка по умолчанию',
+                            const SizedBox(width: 12),
+                            const Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: <Widget>[
+                                  Text(
+                                    'Настройки',
                                     style: TextStyle(
-                                      fontSize: 15.5,
+                                      fontSize: 20,
                                       fontWeight: FontWeight.w900,
                                     ),
                                   ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 5),
-                            const Text(
-                              'Автоматически выбирается для вас в новых партиях:',
-                              style: TextStyle(
-                                color: AppTheme.mutedText,
-                                fontSize: 12,
+                                  Text(
+                                    'Профиль игрока, фишка и статистика',
+                                    style: TextStyle(
+                                      fontSize: 11.8,
+                                      color: AppTheme.mutedText,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
-                            const SizedBox(height: 10),
-                            GridView.count(
-                              crossAxisCount: 3,
-                              shrinkWrap: true,
-                              physics: const NeverScrollableScrollPhysics(),
-                              mainAxisSpacing: 8,
-                              crossAxisSpacing: 8,
-                              childAspectRatio: 2.15,
-                              children: <Widget>[
-                                for (final tk in TokenKind.values)
-                                  _TokenChoiceTile(
-                                    token: tk,
-                                    selected: tk == selectedToken,
-                                    onTap: () => widget.settingsService
-                                        .setPreferredToken(tk),
-                                  ),
-                              ],
+                            TextButton.icon(
+                              onPressed: () => showRulesGuideSheet(context),
+                              icon: const Icon(
+                                Icons.menu_book_rounded,
+                                size: 17,
+                              ),
+                              label: const Text('Правила'),
                             ),
                           ],
                         ),
-                      ),
-                      const SizedBox(height: 12),
-                      GameActionButton(
-                        label: 'Вернуться в главное меню',
-                        icon: Icons.arrow_back_rounded,
-                        variant: GameButtonVariant.secondary,
-                        expand: true,
-                        onPressed: _handleBack,
-                      ),
-                    ],
+                        const SizedBox(height: 10),
+                        GlassPanel(
+                          padding: const EdgeInsets.all(13),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: <Widget>[
+                              Row(
+                                children: <Widget>[
+                                  Container(
+                                    width: 40,
+                                    height: 40,
+                                    decoration: BoxDecoration(
+                                      color:
+                                          AppTheme.gold.withValues(alpha: 0.2),
+                                      borderRadius: BorderRadius.circular(13),
+                                      border: Border.all(
+                                        color: AppTheme.gold
+                                            .withValues(alpha: 0.5),
+                                      ),
+                                    ),
+                                    child: Icon(
+                                      selectedToken.icon,
+                                      color: AppTheme.goldLight,
+                                      size: 21,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 11),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: <Widget>[
+                                        const Text(
+                                          'Профиль игрока',
+                                          style: TextStyle(
+                                            fontSize: 15.5,
+                                            fontWeight: FontWeight.w900,
+                                          ),
+                                        ),
+                                        Text(
+                                          'Сейчас: ${widget.settingsService.nickname} • Фишка «${selectedToken.label}»',
+                                          style: const TextStyle(
+                                            color: AppTheme.goldLight,
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 10),
+                              TextField(
+                                controller: _nicknameController,
+                                maxLength: 22,
+                                textInputAction: TextInputAction.done,
+                                onSubmitted: (_) => _saveNickname(),
+                                onChanged: (_) {
+                                  if (_savedBannerVisible) {
+                                    setState(() => _savedBannerVisible = false);
+                                  }
+                                },
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 15,
+                                ),
+                                decoration: InputDecoration(
+                                  labelText: 'Ваш никнейм',
+                                  hintText: 'Например, Инвестор Бельский',
+                                  counterText: '',
+                                  isDense: true,
+                                  prefixIcon: const Icon(Icons.person_rounded),
+                                  suffixIcon: IconButton(
+                                    tooltip: 'Очистить',
+                                    onPressed: () {
+                                      _nicknameController.clear();
+                                      setState(
+                                        () => _savedBannerVisible = false,
+                                      );
+                                    },
+                                    icon: const Icon(
+                                      Icons.clear_rounded,
+                                      size: 19,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                              GameActionButton(
+                                label: 'Сохранить никнейм',
+                                icon: Icons.check_rounded,
+                                variant: GameButtonVariant.primary,
+                                compact: true,
+                                expand: true,
+                                onPressed: _saveNickname,
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        GlassPanel(
+                          padding: const EdgeInsets.all(13),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: <Widget>[
+                              const Row(
+                                children: <Widget>[
+                                  Icon(
+                                    Icons.token_rounded,
+                                    color: AppTheme.goldLight,
+                                    size: 19,
+                                  ),
+                                  SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      'Фишка по умолчанию',
+                                      style: TextStyle(
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w900,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 8),
+                              GridView.count(
+                                crossAxisCount: 3,
+                                shrinkWrap: true,
+                                physics: const NeverScrollableScrollPhysics(),
+                                mainAxisSpacing: 7,
+                                crossAxisSpacing: 7,
+                                childAspectRatio: 2.35,
+                                children: <Widget>[
+                                  for (final tk in TokenKind.values)
+                                    _TokenChoiceTile(
+                                      token: tk,
+                                      selected: tk == selectedToken,
+                                      onTap: () => widget.settingsService
+                                          .setPreferredToken(tk),
+                                    ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        GlassPanel(
+                          padding: const EdgeInsets.all(13),
+                          accentColor: AppTheme.amberLight,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: <Widget>[
+                              Row(
+                                children: <Widget>[
+                                  const Icon(
+                                    Icons.insights_rounded,
+                                    color: AppTheme.amberLight,
+                                    size: 19,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  const Expanded(
+                                    child: Text(
+                                      'Личная статистика профиля',
+                                      style: TextStyle(
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w900,
+                                      ),
+                                    ),
+                                  ),
+                                  if (widget.settingsService.matchesPlayed > 0)
+                                    TextButton(
+                                      style: TextButton.styleFrom(
+                                        visualDensity: VisualDensity.compact,
+                                      ),
+                                      onPressed: widget
+                                          .settingsService.resetProfileStats,
+                                      child: const Text(
+                                        'Сбросить',
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          color: AppTheme.mutedText,
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                              const SizedBox(height: 8),
+                              Row(
+                                children: <Widget>[
+                                  Expanded(
+                                    child: _ProfileStatTile(
+                                      icon: Icons.sports_esports_rounded,
+                                      accent: AppTheme.goldLight,
+                                      value:
+                                          '${widget.settingsService.matchesPlayed}',
+                                      label: 'Сыграно матчей',
+                                    ),
+                                  ),
+                                  const SizedBox(width: 7),
+                                  Expanded(
+                                    child: _ProfileStatTile(
+                                      icon: Icons.emoji_events_rounded,
+                                      accent: AppTheme.amberLight,
+                                      value:
+                                          '${widget.settingsService.matchesWon} (${widget.settingsService.winRatePercent}%)',
+                                      label: 'Побед',
+                                    ),
+                                  ),
+                                  const SizedBox(width: 7),
+                                  Expanded(
+                                    child: _ProfileStatTile(
+                                      icon: Icons.trending_up_rounded,
+                                      accent: AppTheme.emeraldLight,
+                                      value:
+                                          '${widget.settingsService.highestNetWorth} млн',
+                                      label: 'Рекордный капитал',
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        GameActionButton(
+                          label: 'Вернуться в главное меню',
+                          icon: Icons.arrow_back_rounded,
+                          variant: GameButtonVariant.secondary,
+                          compact: true,
+                          expand: true,
+                          onPressed: _handleBack,
+                        ),
+                      ],
+                    ),
                   );
                 },
               ),
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _ProfileStatTile extends StatelessWidget {
+  const _ProfileStatTile({
+    required this.icon,
+    required this.accent,
+    required this.value,
+    required this.label,
+  });
+
+  final IconData icon;
+  final Color accent;
+  final String value;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+      decoration: BoxDecoration(
+        color: AppTheme.surfaceElevated,
+        borderRadius: BorderRadius.circular(13),
+        border: Border.all(color: accent.withValues(alpha: 0.32)),
+      ),
+      child: Column(
+        children: <Widget>[
+          Icon(icon, color: accent, size: 18),
+          const SizedBox(height: 5),
+          Text(
+            value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 13.5,
+              fontWeight: FontWeight.w900,
+              color: accent,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              fontSize: 10.5,
+              color: AppTheme.mutedText,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ],
       ),
     );
   }

@@ -311,6 +311,30 @@ class MainMenuView extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: 8),
+                  if (settingsService.matchesPlayed > 0) ...<Widget>[
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AppTheme.amberLight.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: AppTheme.amberLight.withValues(alpha: 0.4),
+                        ),
+                      ),
+                      child: Text(
+                        '🏆 ${settingsService.matchesWon}/${settingsService.matchesPlayed}',
+                        style: const TextStyle(
+                          fontSize: 10.8,
+                          fontWeight: FontWeight.w900,
+                          color: AppTheme.amberLight,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                  ],
                   Container(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 7,

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../../../../data/services/multiplayer_service.dart';
 import '../../../../data/services/pwa_install_service.dart';
+import '../../../../data/services/room_invite_helper.dart';
 import '../../../../data/services/settings_service.dart';
 import '../../../../domain/models/chronicle_entry.dart';
 import '../../../../domain/models/event_card.dart';
@@ -10,6 +11,7 @@ import '../../../../domain/models/multiplayer_models.dart';
 import '../../../../domain/models/player.dart';
 import '../../../core/app_theme.dart';
 import '../../../core/widgets/game_ui_kit.dart';
+import '../../../core/widgets/qr_code_view.dart';
 import '../flame/bely_monopoly_game.dart';
 import '../view_models/game_view_model.dart';
 import 'auction_overlay.dart';
@@ -26,6 +28,7 @@ import 'setup_lobby_view.dart';
 import 'tile_details_sheet.dart';
 import 'trade_sheet.dart';
 import 'turn_order_overlay.dart';
+import 'victory_analytics_overlay.dart';
 
 enum _MenuSection {
   mainMenu,
@@ -175,12 +178,271 @@ class _GameScreenState extends State<GameScreen> {
             body: SafeArea(
               child: LayoutBuilder(
                 builder: (context, constraints) {
+                  if (widget.viewModel.isSpectator) {
+                    return _buildSpectatorTvTableLayout(context);
+                  }
                   final isWide = constraints.maxWidth >= 880;
                   if (isWide) {
                     return _buildWideLayout(context);
                   }
                   return _buildCompactMobileLayout(context);
                 },
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildSpectatorTvTableLayout(BuildContext context) {
+    final vm = widget.viewModel;
+    final actor = vm.currentPlayer;
+    final code = vm.roomCode ?? '------';
+
+    return Column(
+      children: <Widget>[
+        // Big-Screen TV Broadcast Header
+        Container(
+          padding: const EdgeInsets.fromLTRB(14, 6, 10, 6),
+          decoration: const BoxDecoration(
+            color: AppTheme.surfaceCard,
+            border: Border(bottom: BorderSide(color: Colors.white12)),
+          ),
+          child: Row(
+            children: <Widget>[
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: AppTheme.amberLight.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: AppTheme.amberLight.withValues(alpha: 0.55),
+                  ),
+                ),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Icon(
+                      Icons.tv_rounded,
+                      size: 16,
+                      color: AppTheme.amberLight,
+                    ),
+                    SizedBox(width: 6),
+                    Text(
+                      'ИГРОВОЙ СТОЛ • ТВ',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 0.8,
+                        color: AppTheme.amberLight,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'БЕЛЫЙ: МОНОПОЛИЯ • Комната #$code • Круг ${vm.turnNumber}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w900,
+                    fontSize: 14.5,
+                    letterSpacing: 0.4,
+                  ),
+                ),
+              ),
+              if (vm.turnRemainingSeconds != null) ...<Widget>[
+                _buildInactivityCountdownPill(vm.turnRemainingSeconds!),
+                const SizedBox(width: 8),
+              ],
+              if (vm.diceTotal > 0) ...<Widget>[
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: vm.isDoubles
+                        ? AppTheme.gold.withValues(alpha: 0.22)
+                        : Colors.white10,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    '🎲 ${vm.die1}+${vm.die2}=${vm.diceTotal}${vm.isDoubles ? " ДУБЛЬ" : ""}',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w900,
+                      color: vm.isDoubles ? AppTheme.goldLight : AppTheme.ivory,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+              ],
+              IconButton(
+                tooltip: 'QR-код комнаты на экран',
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(
+                  Icons.qr_code_2_rounded,
+                  color: AppTheme.amberLight,
+                ),
+                onPressed: () => _showSpectatorQrPopup(context, code),
+              ),
+              IconButton(
+                tooltip: 'Журнал событий',
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(
+                  Icons.receipt_long_rounded,
+                  color: AppTheme.goldLight,
+                ),
+                onPressed: () => showChronicleSheet(
+                  context,
+                  viewModel: vm,
+                ),
+              ),
+              IconButton(
+                tooltip: 'В главное меню',
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.logout_rounded),
+                onPressed: _goToMainMenu,
+              ),
+            ],
+          ),
+        ),
+        _buildPlayersHorizontalStrip(context),
+        Expanded(
+          child: Stack(
+            children: <Widget>[
+              Positioned.fill(
+                child: GameWidget<BelyMonopolyGame>(game: _flameGame),
+              ),
+              Positioned(
+                top: 12,
+                right: 12,
+                child: _buildCameraFloatingControls(),
+              ),
+              if (vm.activeEventCard != null)
+                Positioned.fill(
+                  child: _buildEventCardOverlay(vm.activeEventCard!),
+                ),
+              if (vm.phase == TurnPhase.determiningOrder &&
+                  vm.rollOffState != null)
+                Positioned.fill(
+                  child: TurnOrderOverlayCard(viewModel: vm),
+                ),
+              if (vm.phase == TurnPhase.auction && vm.auctionState != null)
+                Positioned.fill(
+                  child: AuctionOverlayCard(viewModel: vm),
+                ),
+              if (vm.phase == TurnPhase.awaitingTradeResponse &&
+                  vm.activeTradeOffer != null)
+                Positioned.fill(
+                  child: IncomingTradeOverlayCard(viewModel: vm),
+                ),
+              if (vm.phase == TurnPhase.resolvingMortgageTransfer &&
+                  vm.activeMortgageTransfer != null)
+                Positioned.fill(
+                  child: MortgageTransferOverlayCard(viewModel: vm),
+                ),
+              if (vm.phase == TurnPhase.gameOver)
+                Positioned.fill(child: _buildVictoryOverlay(context)),
+              Positioned.fill(
+                child: ConsoleBannerOverlay(banner: vm.latestBanner),
+              ),
+            ],
+          ),
+        ),
+        // Bottom TV Live Ticker
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          decoration: const BoxDecoration(
+            color: AppTheme.surfaceCard,
+            border: Border(top: BorderSide(color: AppTheme.subtleBorder)),
+          ),
+          child: Row(
+            children: <Widget>[
+              if (actor != null) ...<Widget>[
+                CircleAvatar(
+                  radius: 12,
+                  backgroundColor: actor.color,
+                  child: Icon(actor.token.icon, size: 13, color: Colors.white),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  'Ходит: ${actor.name}',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w900,
+                    fontSize: 13.2,
+                    color: AppTheme.goldLight,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Container(width: 1, height: 18, color: Colors.white12),
+                const SizedBox(width: 12),
+              ],
+              Expanded(
+                child: Text(
+                  vm.chronicle.isNotEmpty
+                      ? '${vm.chronicle.first.title} — ${vm.chronicle.first.details}'
+                      : 'Управляйте ходами, ставками и сделками со смартфонов',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    color: AppTheme.ivory,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  void _showSpectatorQrPopup(BuildContext context, String code) {
+    final inviteUrl = RoomInviteLinkHelper.buildInviteUrl(code);
+    showDialog<void>(
+      context: context,
+      builder: (ctx) {
+        return Dialog(
+          backgroundColor: Colors.transparent,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 360),
+            child: GlassPanel(
+              highlighted: true,
+              accentColor: AppTheme.amberLight,
+              padding: const EdgeInsets.all(20),
+              borderRadius: 24,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Text(
+                    'Подключение к столу #$code',
+                    style: const TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  const Text(
+                    'Отсканируйте QR-код со смартфона, чтобы играть как с контроллера',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 12, color: AppTheme.mutedText),
+                  ),
+                  const SizedBox(height: 14),
+                  QrCodeView(data: inviteUrl, dimension: 216),
+                  const SizedBox(height: 14),
+                  GameActionButton(
+                    label: 'Закрыть',
+                    icon: Icons.check_rounded,
+                    variant: GameButtonVariant.primary,
+                    expand: true,
+                    onPressed: () => Navigator.of(ctx).pop(),
+                  ),
+                ],
               ),
             ),
           ),
@@ -1926,126 +2188,9 @@ class _GameScreenState extends State<GameScreen> {
   }
 
   Widget _buildVictoryOverlay(BuildContext context) {
-    final winner = widget.viewModel.winner;
-    final ranked = List<Player>.of(widget.viewModel.players)
-      ..sort(
-        (a, b) => widget.viewModel
-            .calculateNetWorth(b.id)
-            .compareTo(widget.viewModel.calculateNetWorth(a.id)),
-      );
-
-    return Container(
-      color: Colors.black87,
-      alignment: Alignment.center,
-      padding: const EdgeInsets.all(20),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 420),
-        child: GlassPanel(
-          highlighted: true,
-          accentColor: AppTheme.amberLight,
-          padding: const EdgeInsets.all(22),
-          borderRadius: 24,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              Container(
-                width: 68,
-                height: 68,
-                decoration: BoxDecoration(
-                  color: AppTheme.amberLight.withValues(alpha: 0.16),
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                    color: AppTheme.amberLight.withValues(alpha: 0.6),
-                    width: 2,
-                  ),
-                ),
-                child: const Icon(
-                  Icons.emoji_events_rounded,
-                  color: AppTheme.amberLight,
-                  size: 40,
-                ),
-              ),
-              const SizedBox(height: 12),
-              const Text(
-                'ЛИДЕР БИЗНЕСА Г. БЕЛЫЙ',
-                style: TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: 1.4,
-                  color: AppTheme.amberLight,
-                ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                winner?.name ?? '',
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  fontSize: 23,
-                  fontWeight: FontWeight.w900,
-                  color: AppTheme.ivory,
-                ),
-              ),
-              const SizedBox(height: 16),
-              for (var i = 0; i < ranked.length; i++)
-                Container(
-                  margin: const EdgeInsets.only(bottom: 6),
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: i == 0
-                        ? AppTheme.amberLight.withValues(alpha: 0.14)
-                        : AppTheme.surfaceElevated,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: i == 0
-                          ? AppTheme.amberLight.withValues(alpha: 0.45)
-                          : Colors.white10,
-                    ),
-                  ),
-                  child: Row(
-                    children: <Widget>[
-                      Text(
-                        '${i + 1}. ',
-                        style: const TextStyle(fontWeight: FontWeight.w900),
-                      ),
-                      CircleAvatar(
-                        radius: 11,
-                        backgroundColor: ranked[i].color,
-                        child: Icon(
-                          ranked[i].token.icon,
-                          size: 12,
-                          color: Colors.white,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          ranked[i].name,
-                          style: const TextStyle(fontWeight: FontWeight.w800),
-                        ),
-                      ),
-                      Text(
-                        '${widget.viewModel.calculateNetWorth(ranked[i].id)} млн',
-                        style: const TextStyle(
-                          color: AppTheme.goldLight,
-                          fontWeight: FontWeight.w900,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              const SizedBox(height: 16),
-              GameActionButton(
-                label: 'В главное меню',
-                icon: Icons.replay_rounded,
-                variant: GameButtonVariant.primary,
-                expand: true,
-                onPressed: _goToMainMenu,
-              ),
-            ],
-          ),
-        ),
-      ),
+    return VictoryAnalyticsOverlay(
+      viewModel: widget.viewModel,
+      onReturnToMainMenu: _goToMainMenu,
     );
   }
 

@@ -33,6 +33,8 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   static const int maxSupportedPlayers = 6;
+  static const String publicDirectoryChannel = 'public_lobby_index_v1';
+  static const Duration publicRoomTtl = Duration(seconds: 22);
 
   static const List<int> _palette = <int>[
     0xFFE53935,
@@ -66,6 +68,11 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
   RoomTransport? _transport;
   StreamSubscription<Map<String, dynamic>>? _transportSub;
   StreamSubscription<int>? _relayCountSub;
+  RoomTransport? _directoryTransport;
+  StreamSubscription<Map<String, dynamic>>? _directorySub;
+  final Map<String, PublicRoomListing> _discoveredPublicRooms =
+      <String, PublicRoomListing>{};
+  bool _isDiscoveringPublicRooms = false;
   Timer? _lobbyHeartbeatTimer;
   Timer? _sessionTouchTimer;
   Completer<bool>? _joinCompleter;
@@ -81,6 +88,37 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
 
   bool _isHost = false;
   bool get isHost => _isHost;
+
+  bool _isSpectator = false;
+  bool get isSpectator => _isSpectator;
+
+  bool _isPublicRoom = false;
+  bool get isPublicRoom => _isPublicRoom;
+
+  final Set<String> _spectatorPeers = <String>{};
+  int _spectatorCount = 0;
+  int get spectatorCount => _isHost ? _spectatorPeers.length : _spectatorCount;
+
+  bool get isDiscoveringPublicRooms => _isDiscoveringPublicRooms;
+
+  /// Active public rooms announced on the directory relay channel with open seats.
+  List<PublicRoomListing> get publicRooms {
+    final nowMs = _clock().millisecondsSinceEpoch;
+    final fresh = _discoveredPublicRooms.values
+        .where(
+          (r) =>
+              r.hasOpenSeat &&
+              r.roomCode != _roomCode &&
+              (nowMs - r.updatedAtMs) <= publicRoomTtl.inMilliseconds,
+        )
+        .toList();
+    fresh.sort((a, b) {
+      final cmpSeats = b.currentPlayers.compareTo(a.currentPlayers);
+      if (cmpSeats != 0) return cmpSeats;
+      return b.updatedAtMs.compareTo(a.updatedAtMs);
+    });
+    return List<PublicRoomListing>.unmodifiable(fresh);
+  }
 
   String? _roomCode;
   String? get roomCode => _roomCode;
@@ -217,6 +255,7 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
   Future<String?> createRoom({
     required String hostNickname,
     int initialMaxPlayers = 4,
+    bool isPublic = false,
     String? fixedRoomCodeForTest,
   }) async {
     await leaveRoom(silent: true);
@@ -224,6 +263,8 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
     final code = fixedRoomCodeForTest ?? _generateSixDigitCode();
     _status = MultiplayerStatus.connecting;
     _isHost = true;
+    _isSpectator = false;
+    _isPublicRoom = isPublic;
     _roomCode = code;
     _maxPlayers = initialMaxPlayers.clamp(2, maxSupportedPlayers);
     _errorMessage = null;
@@ -254,6 +295,9 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
       ];
 
       _status = MultiplayerStatus.inLobby;
+      if (_isPublicRoom) {
+        await _ensureDirectoryTransportConnected();
+      }
       _broadcastLobbyState();
       _startLobbyHeartbeat();
       _startSessionTouchTimer();
@@ -360,6 +404,158 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
       'senderPeerId': peerId,
       'nickname': nickname,
     });
+  }
+
+  void _sendSpectateRequest() {
+    _transport?.send(<String, dynamic>{
+      'type': 'spectate_request',
+      'senderPeerId': peerId,
+    });
+  }
+
+  /// Connects to an existing 6-digit room in Big-Screen / TV Spectator mode
+  /// (`isSpectator == true`): renders the full live board, dice, banners, and
+  /// analytics without occupying a player seat. Works both in Lobby and mid-match!
+  Future<bool> joinAsSpectator({required String code}) async {
+    final normalized = code.replaceAll(RegExp(r'\s+|-'), '');
+    if (!RegExp(r'^\d{6}$').hasMatch(normalized)) {
+      _status = MultiplayerStatus.error;
+      _errorMessage = 'Введите корректный 6-значный код комнаты.';
+      _safeNotify();
+      return false;
+    }
+
+    await leaveRoom(silent: true);
+
+    _status = MultiplayerStatus.connecting;
+    _isHost = false;
+    _isSpectator = true;
+    _roomCode = normalized;
+    _errorMessage = null;
+    _slots = <LobbySlot>[];
+    _sawRecentHostRoomActivity = false;
+    _safeNotify();
+
+    final transport = _transportFactory();
+    _transport = transport;
+    _attachTransportListeners(transport);
+
+    Timer? retryTimer;
+    try {
+      await transport.connect(normalized);
+      _lastRelayCount = transport.connectedRelayCount;
+
+      final completer = Completer<bool>();
+      _joinCompleter = completer;
+
+      _sendSpectateRequest();
+
+      retryTimer = Timer.periodic(const Duration(milliseconds: 1400), (_) {
+        if (!completer.isCompleted && _transport != null) {
+          _transport!.ensureConnected();
+          if (_transport!.isConnected) {
+            _sendSpectateRequest();
+          }
+        }
+      });
+
+      final joined = await completer.future.timeout(
+        joinTimeout,
+        onTimeout: () => false,
+      );
+      retryTimer.cancel();
+
+      if (!joined) {
+        final msg = _errorMessage ??
+            'Комната $normalized не найдена или ведущий уже закрыл её.';
+        await _cleanupTransport();
+        _isSpectator = false;
+        _status = MultiplayerStatus.error;
+        _errorMessage = msg;
+        _safeNotify();
+        return false;
+      }
+
+      _startSessionTouchTimer();
+      _persistActiveSession();
+      return true;
+    } catch (_) {
+      retryTimer?.cancel();
+      await _cleanupTransport();
+      _isSpectator = false;
+      _status = MultiplayerStatus.error;
+      _errorMessage =
+          'Не удалось подключиться к серверу комнат. Проверьте сеть.';
+      _safeNotify();
+      return false;
+    } finally {
+      retryTimer?.cancel();
+      _joinCompleter = null;
+    }
+  }
+
+  /// Toggles whether the Host's active lobby is advertised in the public rooms index.
+  Future<void> setPublicRoom(bool value) async {
+    if (!_isHost || _status != MultiplayerStatus.inLobby) return;
+    if (_isPublicRoom == value) return;
+    _isPublicRoom = value;
+    _persistActiveSession();
+    _safeNotify();
+
+    if (value) {
+      await _ensureDirectoryTransportConnected();
+      _syncPublicDirectoryListing();
+    } else {
+      _publishPublicRoomUnlist(clearRetained: true);
+    }
+  }
+
+  /// Starts listening to the public rooms directory channel and requests active
+  /// open lobbies from all currently online hosts.
+  Future<void> startPublicRoomsDiscovery() async {
+    _isDiscoveringPublicRooms = true;
+    _pruneStalePublicRooms();
+    await _ensureDirectoryTransportConnected();
+    if (_disposed || !_isDiscoveringPublicRooms) return;
+    _directoryTransport?.send(<String, dynamic>{
+      'type': 'directory_query',
+      'senderPeerId': peerId,
+    });
+    _safeNotify();
+  }
+
+  /// Refreshes the public rooms list by pruning stale entries and querying relays.
+  Future<void> refreshPublicRooms() async {
+    _pruneStalePublicRooms();
+    _safeNotify();
+    await _ensureDirectoryTransportConnected();
+    _directoryTransport?.ensureConnected();
+    _directoryTransport?.send(<String, dynamic>{
+      'type': 'directory_query',
+      'senderPeerId': peerId,
+    });
+  }
+
+  Future<void> stopPublicRoomsDiscovery() async {
+    _isDiscoveringPublicRooms = false;
+    if (!(_isHost && _isPublicRoom && _status == MultiplayerStatus.inLobby)) {
+      await _cleanupDirectoryTransport();
+    }
+  }
+
+  /// Joins [targetRoom] (or the fullest open room in [publicRooms]) in one click.
+  Future<bool> quickJoinPublicRoom({
+    required String nickname,
+    PublicRoomListing? targetRoom,
+  }) async {
+    final candidate =
+        targetRoom ?? (publicRooms.isNotEmpty ? publicRooms.first : null);
+    if (candidate == null) {
+      _errorMessage = 'Сейчас нет открытых комнат со свободными местами.';
+      _safeNotify();
+      return false;
+    }
+    return joinRoom(code: candidate.roomCode, nickname: nickname);
   }
 
   void setMaxPlayers(int value) {
@@ -506,6 +702,13 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
       );
     }
 
+    if (_isPublicRoom) {
+      _publishPublicRoomUnlist(clearRetained: true);
+      if (!_isDiscoveringPublicRooms) {
+        await _cleanupDirectoryTransport();
+      }
+    }
+
     _status = MultiplayerStatus.inMatch;
     final myPlayerId = _peerToPlayerId[peerId] ?? 'p_0';
 
@@ -525,6 +728,7 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
         'type': 'match_started',
         'senderPeerId': peerId,
         'peerToPlayerId': Map<String, String>.of(_peerToPlayerId),
+        'spectatorCount': _spectatorPeers.length,
         'snapshot': initialSnapshot,
       },
       retain: true,
@@ -544,6 +748,7 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
         'type': 'game_snapshot',
         'senderPeerId': peerId,
         'peerToPlayerId': Map<String, String>.of(_peerToPlayerId),
+        'spectatorCount': _spectatorPeers.length,
         'snapshot': snapshot,
       },
       retain: true,
@@ -648,9 +853,43 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
           _broadcastLobbyState();
         } else if (_status == MultiplayerStatus.inMatch) {
           final vm = _attachedViewModel;
-          if (vm != null && _peerToPlayerId.containsKey(sender)) {
+          if (vm != null &&
+              (_peerToPlayerId.containsKey(sender) ||
+                  _spectatorPeers.contains(sender))) {
             _broadcastGameSnapshot(vm.exportMultiplayerSnapshot());
           }
+        }
+
+      case 'spectate_request':
+        if (sender == null) return;
+        _spectatorPeers.add(sender);
+        if (_status == MultiplayerStatus.inLobby) {
+          _broadcastLobbyState();
+          _safeNotify();
+        } else if (_status == MultiplayerStatus.inMatch) {
+          final vm = _attachedViewModel;
+          if (vm != null) {
+            _transport?.send(
+              <String, dynamic>{
+                'type': 'match_started',
+                'senderPeerId': peerId,
+                'peerToPlayerId': Map<String, String>.of(_peerToPlayerId),
+                'spectatorCount': _spectatorPeers.length,
+                'snapshot': vm.exportMultiplayerSnapshot(),
+              },
+              retain: true,
+            );
+          }
+          _safeNotify();
+        }
+
+      case 'spectator_left':
+        if (sender == null) return;
+        if (_spectatorPeers.remove(sender)) {
+          if (_status == MultiplayerStatus.inLobby) {
+            _broadcastLobbyState();
+          }
+          _safeNotify();
         }
 
       case 'update_token':
@@ -730,11 +969,13 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
         final rawSlots = (msg['slots'] as List<dynamic>? ?? <dynamic>[])
             .cast<Map<String, dynamic>>();
         final parsedSlots = rawSlots.map(LobbySlot.fromJson).toList();
-        final amInRoom = parsedSlots.any((s) => s.peerId == peerId);
+        final amInRoom =
+            _isSpectator || parsedSlots.any((s) => s.peerId == peerId);
         if (!amInRoom) return;
 
         _maxPlayers =
             ((msg['maxPlayers'] as int?) ?? 4).clamp(2, maxSupportedPlayers);
+        _spectatorCount = (msg['spectatorCount'] as int?) ?? _spectatorCount;
         _slots = parsedSlots;
         _status = MultiplayerStatus.inLobby;
         if (_joinCompleter != null && !_joinCompleter!.isCompleted) {
@@ -802,6 +1043,17 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
             <String, dynamic>{});
         if (newHostPeer == null || snapshot == null) return;
 
+        if (_isSpectator) {
+          _latestMatchSnapshot = snapshot;
+          _peerToPlayerId
+            ..clear()
+            ..addAll(rawMap.map((k, v) => MapEntry(k, v.toString())));
+          _attachedViewModel?.applyMultiplayerSnapshot(snapshot);
+          _persistActiveSession();
+          _safeNotify();
+          return;
+        }
+
         if (!rawMap.containsKey(peerId)) {
           _ejectLocalPlayerFromMatch(defaultInactivityKickMessage);
           return;
@@ -836,9 +1088,30 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
       case 'match_started':
         final rawMap = (msg['peerToPlayerId'] as Map<String, dynamic>? ??
             <String, dynamic>{});
+        final snapshot = msg['snapshot'] as Map<String, dynamic>?;
+        _spectatorCount = (msg['spectatorCount'] as int?) ?? _spectatorCount;
+
+        if (_isSpectator) {
+          _peerToPlayerId
+            ..clear()
+            ..addAll(rawMap.map((k, v) => MapEntry(k, v.toString())));
+          _latestMatchSnapshot = snapshot;
+          _status = MultiplayerStatus.inMatch;
+          if (_joinCompleter != null && !_joinCompleter!.isCompleted) {
+            _joinCompleter!.complete(true);
+          }
+          _attachedViewModel?.configureMultiplayerSpectator(
+            roomCode: _roomCode ?? '',
+            initialSnapshot: snapshot,
+          );
+          _startSessionTouchTimer();
+          _persistActiveSession();
+          _safeNotify();
+          return;
+        }
+
         final myPid = rawMap[peerId] as String?;
         if (myPid == null) return;
-        final snapshot = msg['snapshot'] as Map<String, dynamic>?;
         _peerToPlayerId
           ..clear()
           ..addAll(rawMap.map((k, v) => MapEntry(k, v.toString())));
@@ -860,12 +1133,34 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
       case 'game_snapshot':
         final snapshot = msg['snapshot'] as Map<String, dynamic>?;
         if (snapshot == null) return;
+        _spectatorCount = (msg['spectatorCount'] as int?) ?? _spectatorCount;
         final rawMap = msg['peerToPlayerId'] as Map<String, dynamic>?;
         if (rawMap != null) {
           _peerToPlayerId
             ..clear()
             ..addAll(rawMap.map((k, v) => MapEntry(k, v.toString())));
         }
+
+        if (_isSpectator) {
+          _latestMatchSnapshot = snapshot;
+          if (_status != MultiplayerStatus.inMatch) {
+            _status = MultiplayerStatus.inMatch;
+            if (_joinCompleter != null && !_joinCompleter!.isCompleted) {
+              _joinCompleter!.complete(true);
+            }
+            _attachedViewModel?.configureMultiplayerSpectator(
+              roomCode: _roomCode ?? '',
+              initialSnapshot: snapshot,
+            );
+            _startSessionTouchTimer();
+          } else {
+            _attachedViewModel?.applyMultiplayerSnapshot(snapshot);
+          }
+          _persistActiveSession();
+          _safeNotify();
+          return;
+        }
+
         if (_status != MultiplayerStatus.inMatch) {
           // In case match_started was missed during brief mobile tab switch,
           // recover directly from game_snapshot's peerToPlayerId map!
@@ -1046,10 +1341,13 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
         'type': 'lobby_state',
         'senderPeerId': peerId,
         'maxPlayers': _maxPlayers,
+        'spectatorCount': _spectatorPeers.length,
+        'sentAtMs': _clock().millisecondsSinceEpoch,
         'slots': _slots.map((s) => s.toJson()).toList(),
       },
       retain: true,
     );
+    _syncPublicDirectoryListing();
   }
 
   void _startLobbyHeartbeat() {
@@ -1057,9 +1355,132 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
     _lobbyHeartbeatTimer = Timer.periodic(const Duration(seconds: 4), (_) {
       if (_isHost && _status == MultiplayerStatus.inLobby) {
         _transport?.ensureConnected();
+        _directoryTransport?.ensureConnected();
         _broadcastLobbyState();
       }
     });
+  }
+
+  Future<void> _ensureDirectoryTransportConnected() async {
+    if (_disposed) return;
+    if (_directoryTransport != null && _directoryTransport!.isConnected) {
+      return;
+    }
+    await _cleanupDirectoryTransport();
+    final dt = _transportFactory();
+    _directoryTransport = dt;
+    _directorySub = dt.messages.listen(_onDirectoryMessageReceived);
+    try {
+      await dt.connect(publicDirectoryChannel);
+    } catch (_) {
+      await _cleanupDirectoryTransport();
+    }
+  }
+
+  Future<void> _cleanupDirectoryTransport() async {
+    final sub = _directorySub;
+    _directorySub = null;
+    sub?.cancel().then((_) {}, onError: (_) {});
+
+    final dt = _directoryTransport;
+    _directoryTransport = null;
+    if (dt != null) {
+      await dt.disconnect();
+      dt.dispose();
+    }
+  }
+
+  void _syncPublicDirectoryListing() {
+    if (!_isHost || !_isPublicRoom || _roomCode == null) return;
+    if (_status != MultiplayerStatus.inLobby || _slots.length >= _maxPlayers) {
+      _publishPublicRoomUnlist(clearRetained: true);
+      return;
+    }
+    final dt = _directoryTransport;
+    if (dt == null || !dt.isConnected) return;
+
+    final hostName = _slots.isNotEmpty ? _slots.first.name : _lastNickname;
+    final listing = PublicRoomListing(
+      roomCode: _roomCode!,
+      hostPeerId: peerId,
+      hostName: hostName,
+      currentPlayers: _slots.length,
+      humanPlayers: _slots.where((s) => !s.isBot).length,
+      maxPlayers: _maxPlayers,
+      updatedAtMs: _clock().millisecondsSinceEpoch,
+    );
+    dt.send(
+      <String, dynamic>{
+        'type': 'room_announce',
+        'senderPeerId': peerId,
+        'room': listing.toJson(),
+      },
+      retain: true,
+    );
+  }
+
+  void _publishPublicRoomUnlist({bool clearRetained = false}) {
+    final code = _roomCode;
+    final dt = _directoryTransport;
+    if (code == null || dt == null || !dt.isConnected) return;
+    dt.send(
+      <String, dynamic>{
+        'type': 'room_unlist',
+        'senderPeerId': peerId,
+        'roomCode': code,
+      },
+      clearRetained: clearRetained,
+    );
+  }
+
+  void _pruneStalePublicRooms() {
+    final nowMs = _clock().millisecondsSinceEpoch;
+    _discoveredPublicRooms.removeWhere(
+      (_, r) =>
+          !r.hasOpenSeat ||
+          (nowMs - r.updatedAtMs) > publicRoomTtl.inMilliseconds,
+    );
+  }
+
+  void _onDirectoryMessageReceived(Map<String, dynamic> msg) {
+    final type = msg['type'] as String?;
+    final sender = msg['senderPeerId'] as String?;
+    if (type == null || sender == peerId) return;
+
+    switch (type) {
+      case 'directory_query':
+        if (_isHost &&
+            _isPublicRoom &&
+            _status == MultiplayerStatus.inLobby &&
+            _slots.length < _maxPlayers) {
+          _syncPublicDirectoryListing();
+        }
+      case 'room_announce':
+        final rawRoom = msg['room'] as Map<String, dynamic>?;
+        if (rawRoom == null) return;
+        final parsed = PublicRoomListing.fromJson(rawRoom);
+        if (!RegExp(r'^\d{6}$').hasMatch(parsed.roomCode)) return;
+        final stamped = PublicRoomListing(
+          roomCode: parsed.roomCode,
+          hostPeerId: parsed.hostPeerId,
+          hostName: parsed.hostName,
+          currentPlayers: parsed.currentPlayers,
+          humanPlayers: parsed.humanPlayers,
+          maxPlayers: parsed.maxPlayers,
+          updatedAtMs: _clock().millisecondsSinceEpoch,
+        );
+        if (stamped.hasOpenSeat) {
+          _discoveredPublicRooms[stamped.roomCode] = stamped;
+        } else {
+          _discoveredPublicRooms.remove(stamped.roomCode);
+        }
+        _safeNotify();
+      case 'room_unlist':
+        final code = msg['roomCode'] as String?;
+        if (code != null && _discoveredPublicRooms.remove(code) != null) {
+          _safeNotify();
+        }
+    }
   }
 
   void _startSessionTouchTimer() {
@@ -1105,6 +1526,8 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
         roomCode: code,
         peerId: _peerId,
         isHost: _isHost,
+        isSpectator: _isSpectator,
+        isPublicRoom: _isPublicRoom,
         inMatch: _status == MultiplayerStatus.inMatch,
         nickname: _lastNickname,
         maxPlayers: _maxPlayers,
@@ -1149,8 +1572,47 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
             ? fallbackNickname!.trim()
             : 'Игрок');
 
-    // Case 1: Restore active match (Host or Guest)
+    // Case 1: Restore active match (Host, Guest, or TV Spectator)
     if (record.inMatch && record.lastSnapshot != null && vm != null) {
+      if (record.isSpectator) {
+        _isHost = false;
+        _isSpectator = true;
+        _isPublicRoom = false;
+        _roomCode = record.roomCode;
+        _maxPlayers = record.maxPlayers.clamp(2, maxSupportedPlayers);
+        _slots = List<LobbySlot>.of(record.slots);
+        _peerToPlayerId
+          ..clear()
+          ..addAll(record.peerToPlayerId);
+        _latestMatchSnapshot = record.lastSnapshot;
+        _errorMessage = null;
+        _status = MultiplayerStatus.inMatch;
+
+        vm.configureMultiplayerSpectator(
+          roomCode: record.roomCode,
+          initialSnapshot: record.lastSnapshot,
+        );
+        _startSessionTouchTimer();
+        _persistActiveSession();
+        _safeNotify();
+
+        final transport = _transportFactory();
+        _transport = transport;
+        _attachTransportListeners(transport);
+        try {
+          await transport.connect(record.roomCode);
+          _lastRelayCount = transport.connectedRelayCount;
+          if (_disposed || _status != MultiplayerStatus.inMatch) return true;
+          _sendSpectateRequest();
+          transport.send(<String, dynamic>{
+            'type': 'sync_request',
+            'senderPeerId': peerId,
+          });
+        } catch (_) {}
+        _safeNotify();
+        return true;
+      }
+
       final myPid =
           record.localPlayerId ?? record.peerToPlayerId[record.peerId];
       if (myPid == null) {
@@ -1159,6 +1621,8 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
       }
 
       _isHost = record.isHost;
+      _isSpectator = false;
+      _isPublicRoom = false;
       _roomCode = record.roomCode;
       _maxPlayers = record.maxPlayers.clamp(2, maxSupportedPlayers);
       _slots = List<LobbySlot>.of(record.slots);
@@ -1216,9 +1680,19 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
       return true;
     }
 
-    // Case 2: Restore Lobby session (Host or Guest)
+    // Case 2: Restore Lobby session (Host, Guest, or TV Spectator)
+    if (record.isSpectator) {
+      final rejoined = await joinAsSpectator(code: record.roomCode);
+      if (!rejoined) {
+        _sessionStore.clear();
+      }
+      return rejoined;
+    }
+
     if (record.isHost) {
       _isHost = true;
+      _isSpectator = false;
+      _isPublicRoom = record.isPublicRoom;
       _roomCode = record.roomCode;
       _maxPlayers = record.maxPlayers.clamp(2, maxSupportedPlayers);
       _slots = record.slots.isNotEmpty
@@ -1246,6 +1720,9 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
         await transport.connect(record.roomCode);
         _lastRelayCount = transport.connectedRelayCount;
         _status = MultiplayerStatus.inLobby;
+        if (_isPublicRoom) {
+          await _ensureDirectoryTransportConnected();
+        }
         _broadcastLobbyState();
         _startLobbyHeartbeat();
         _startSessionTouchTimer();
@@ -1282,6 +1759,10 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
       _sessionStore.clear();
     }
 
+    if (_isHost && _isPublicRoom) {
+      _publishPublicRoomUnlist(clearRetained: true);
+    }
+
     if (_transport != null && _transport!.isConnected) {
       if (_isHost &&
           (_status == MultiplayerStatus.inLobby ||
@@ -1297,19 +1778,26 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
           (_status == MultiplayerStatus.inLobby ||
               _status == MultiplayerStatus.inMatch)) {
         _transport!.send(<String, dynamic>{
-          'type': 'peer_left',
+          'type': _isSpectator ? 'spectator_left' : 'peer_left',
           'senderPeerId': peerId,
         });
       }
     }
 
     await _cleanupTransport();
+    if (!_isDiscoveringPublicRooms) {
+      await _cleanupDirectoryTransport();
+    }
 
     _status = MultiplayerStatus.idle;
     _isHost = false;
+    _isSpectator = false;
+    _isPublicRoom = false;
     _roomCode = null;
     _slots = <LobbySlot>[];
     _peerToPlayerId.clear();
+    _spectatorPeers.clear();
+    _spectatorCount = 0;
     _latestMatchSnapshot = null;
     _errorMessage = null;
     _sawRecentHostRoomActivity = false;
@@ -1363,7 +1851,9 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
     _sessionTouchTimer?.cancel();
     _transportSub?.cancel().then((_) {}, onError: (_) {});
     _relayCountSub?.cancel().then((_) {}, onError: (_) {});
+    _directorySub?.cancel().then((_) {}, onError: (_) {});
     _transport?.dispose();
+    _directoryTransport?.dispose();
     super.dispose();
   }
 }

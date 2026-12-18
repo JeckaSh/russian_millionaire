@@ -101,3 +101,47 @@ class RemotePlayerAction {
         if (payload != null) 'payload': payload,
       };
 }
+
+class PublicRoomListing {
+  const PublicRoomListing({
+    required this.roomCode,
+    required this.hostPeerId,
+    required this.hostName,
+    required this.currentPlayers,
+    required this.humanPlayers,
+    required this.maxPlayers,
+    required this.updatedAtMs,
+  });
+
+  factory PublicRoomListing.fromJson(Map<String, dynamic> json) {
+    return PublicRoomListing(
+      roomCode: (json['roomCode'] as String?) ?? '',
+      hostPeerId: (json['hostPeerId'] as String?) ?? '',
+      hostName: (json['hostName'] as String?) ?? 'Игрок',
+      currentPlayers: (json['currentPlayers'] as int?) ?? 1,
+      humanPlayers: (json['humanPlayers'] as int?) ?? 1,
+      maxPlayers: (json['maxPlayers'] as int?) ?? 4,
+      updatedAtMs: (json['updatedAtMs'] as int?) ?? 0,
+    );
+  }
+
+  final String roomCode;
+  final String hostPeerId;
+  final String hostName;
+  final int currentPlayers;
+  final int humanPlayers;
+  final int maxPlayers;
+  final int updatedAtMs;
+
+  bool get hasOpenSeat => currentPlayers < maxPlayers;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'roomCode': roomCode,
+        'hostPeerId': hostPeerId,
+        'hostName': hostName,
+        'currentPlayers': currentPlayers,
+        'humanPlayers': humanPlayers,
+        'maxPlayers': maxPlayers,
+        'updatedAtMs': updatedAtMs,
+      };
+}

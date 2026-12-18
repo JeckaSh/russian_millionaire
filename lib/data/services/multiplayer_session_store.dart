@@ -14,6 +14,8 @@ class MultiplayerSessionRecord {
     required this.slots,
     required this.peerToPlayerId,
     required this.savedAtMs,
+    this.isSpectator = false,
+    this.isPublicRoom = false,
     this.localPlayerId,
     this.lastSnapshot,
   });
@@ -34,6 +36,8 @@ class MultiplayerSessionRecord {
       roomCode: (json['roomCode'] as String?) ?? '',
       peerId: (json['peerId'] as String?) ?? '',
       isHost: (json['isHost'] as bool?) ?? false,
+      isSpectator: (json['isSpectator'] as bool?) ?? false,
+      isPublicRoom: (json['isPublicRoom'] as bool?) ?? false,
       inMatch: (json['inMatch'] as bool?) ?? false,
       nickname: (json['nickname'] as String?) ?? 'Игрок',
       maxPlayers: (json['maxPlayers'] as int?) ?? 4,
@@ -48,6 +52,8 @@ class MultiplayerSessionRecord {
   final String roomCode;
   final String peerId;
   final bool isHost;
+  final bool isSpectator;
+  final bool isPublicRoom;
   final bool inMatch;
   final String nickname;
   final int maxPlayers;
@@ -61,6 +67,8 @@ class MultiplayerSessionRecord {
         'roomCode': roomCode,
         'peerId': peerId,
         'isHost': isHost,
+        'isSpectator': isSpectator,
+        'isPublicRoom': isPublicRoom,
         'inMatch': inMatch,
         'nickname': nickname,
         'maxPlayers': maxPlayers,

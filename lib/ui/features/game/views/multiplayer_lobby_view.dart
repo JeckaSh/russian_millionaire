@@ -32,18 +32,28 @@ class MultiplayerLobbyView extends StatefulWidget {
 class _MultiplayerLobbyViewState extends State<MultiplayerLobbyView> {
   final TextEditingController _codeController = TextEditingController();
   int _initialMaxPlayers = 4;
+  bool _createPublicRoom = false;
 
   @override
   void initState() {
     super.initState();
-    if (widget.initialRoomCode != null &&
-        widget.initialRoomCode!.trim().isNotEmpty) {
+    final hasInvite = widget.initialRoomCode != null &&
+        widget.initialRoomCode!.trim().isNotEmpty;
+    if (hasInvite) {
       _codeController.text = widget.initialRoomCode!.trim();
+    } else if (widget.multiplayerService.status == MultiplayerStatus.idle) {
+      Future<void>.microtask(() {
+        if (mounted &&
+            widget.multiplayerService.status == MultiplayerStatus.idle) {
+          widget.multiplayerService.startPublicRoomsDiscovery();
+        }
+      });
     }
   }
 
   @override
   void dispose() {
+    widget.multiplayerService.stopPublicRoomsDiscovery();
     _codeController.dispose();
     super.dispose();
   }
@@ -52,6 +62,7 @@ class _MultiplayerLobbyViewState extends State<MultiplayerLobbyView> {
     final code = await widget.multiplayerService.createRoom(
       hostNickname: widget.settingsService.nickname,
       initialMaxPlayers: _initialMaxPlayers,
+      isPublic: _createPublicRoom,
     );
     if (code != null &&
         widget.settingsService.preferredToken != TokenKind.car) {
@@ -67,6 +78,25 @@ class _MultiplayerLobbyViewState extends State<MultiplayerLobbyView> {
       nickname: widget.settingsService.nickname,
     );
     if (joined) {
+      widget.multiplayerService
+          .updateMyToken(widget.settingsService.preferredToken);
+    }
+  }
+
+  Future<void> _handleJoinAsSpectator() async {
+    FocusScope.of(context).unfocus();
+    await widget.multiplayerService.joinAsSpectator(
+      code: _codeController.text,
+    );
+  }
+
+  Future<void> _handleQuickJoinPublicRoom([PublicRoomListing? room]) async {
+    FocusScope.of(context).unfocus();
+    final joined = await widget.multiplayerService.quickJoinPublicRoom(
+      nickname: widget.settingsService.nickname,
+      targetRoom: room,
+    );
+    if (joined && widget.settingsService.preferredToken != TokenKind.car) {
       widget.multiplayerService
           .updateMyToken(widget.settingsService.preferredToken);
     }
@@ -223,6 +253,7 @@ class _MultiplayerLobbyViewState extends State<MultiplayerLobbyView> {
     if (status == MultiplayerStatus.inLobby ||
         status == MultiplayerStatus.connecting) {
       await widget.multiplayerService.leaveRoom();
+      widget.multiplayerService.startPublicRoomsDiscovery();
       return;
     }
     widget.multiplayerService.clearError();
@@ -323,7 +354,9 @@ class _MultiplayerLobbyViewState extends State<MultiplayerLobbyView> {
           Text(
             mp.isHost
                 ? 'Создание сетевой комнаты...'
-                : 'Подключение к комнате ${mp.roomCode ?? ""}...',
+                : (mp.isSpectator
+                    ? 'Подключение экрана зрителя (ТВ) к комнате ${mp.roomCode ?? ""}...'
+                    : 'Подключение к комнате ${mp.roomCode ?? ""}...'),
             textAlign: TextAlign.center,
             style: const TextStyle(
               fontSize: 16.5,
@@ -480,7 +513,66 @@ class _MultiplayerLobbyViewState extends State<MultiplayerLobbyView> {
                   ),
                 ],
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 10),
+              InkWell(
+                borderRadius: BorderRadius.circular(12),
+                onTap: () =>
+                    setState(() => _createPublicRoom = !_createPublicRoom),
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                  decoration: BoxDecoration(
+                    color: _createPublicRoom
+                        ? AppTheme.emeraldLight.withValues(alpha: 0.14)
+                        : AppTheme.surfaceElevated,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: _createPublicRoom
+                          ? AppTheme.emeraldLight.withValues(alpha: 0.55)
+                          : Colors.white12,
+                    ),
+                  ),
+                  child: Row(
+                    children: <Widget>[
+                      SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: Checkbox(
+                          value: _createPublicRoom,
+                          activeColor: AppTheme.emeraldLight,
+                          onChanged: (val) => setState(
+                            () => _createPublicRoom = val ?? false,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      const Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text(
+                              'Открытая комната',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w800,
+                                color: AppTheme.ivory,
+                              ),
+                            ),
+                            Text(
+                              'Показывать в списке открытых комнат для быстрой игры',
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: AppTheme.mutedText,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
               GameActionButton(
                 label: 'Создать игру',
                 icon: Icons.meeting_room_rounded,
@@ -562,10 +654,159 @@ class _MultiplayerLobbyViewState extends State<MultiplayerLobbyView> {
                 expand: true,
                 onPressed: _handleJoinRoom,
               ),
+              const SizedBox(height: 8),
+              GameActionButton(
+                label: 'Игровой стол / ТВ (режим зрителя)',
+                icon: Icons.tv_rounded,
+                variant: GameButtonVariant.amber,
+                compact: true,
+                expand: true,
+                onPressed: _handleJoinAsSpectator,
+              ),
             ],
           ),
         ),
+        const SizedBox(height: 14),
+        _buildPublicRoomsDirectoryPanel(mp),
       ],
+    );
+  }
+
+  Widget _buildPublicRoomsDirectoryPanel(MultiplayerService mp) {
+    final openRooms = mp.publicRooms;
+    return GlassPanel(
+      accentColor: AppTheme.emeraldLight,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              const Icon(
+                Icons.travel_explore_rounded,
+                color: AppTheme.emeraldLight,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Открытые комнаты (${openRooms.length})',
+                  style: const TextStyle(
+                    fontSize: 16.5,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+              ),
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                tooltip: 'Обновить список комнат',
+                onPressed: mp.refreshPublicRooms,
+                icon: const Icon(
+                  Icons.refresh_rounded,
+                  color: AppTheme.goldLight,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          const Text(
+            'Быстрый вход в публичные партии других игроков в один клик:',
+            style: TextStyle(
+              color: AppTheme.mutedText,
+              fontSize: 12.4,
+            ),
+          ),
+          const SizedBox(height: 10),
+          if (openRooms.isEmpty)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppTheme.surfaceElevated,
+                borderRadius: BorderRadius.circular(13),
+                border: Border.all(color: Colors.white10),
+              ),
+              child: const Text(
+                'Сейчас нет открытых комнат в ожидании игроков. Включите галочку «Открытая комната» выше, чтобы пригласить всех желающих!',
+                style: TextStyle(
+                  fontSize: 12.2,
+                  height: 1.35,
+                  color: AppTheme.mutedText,
+                ),
+              ),
+            )
+          else ...<Widget>[
+            GameActionButton(
+              label: 'Быстрая игра онлайн',
+              icon: Icons.bolt_rounded,
+              variant: GameButtonVariant.emerald,
+              expand: true,
+              onPressed: () => _handleQuickJoinPublicRoom(),
+            ),
+            const SizedBox(height: 10),
+            for (final room in openRooms)
+              Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                decoration: BoxDecoration(
+                  color: AppTheme.surfaceElevated,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: AppTheme.emeraldLight.withValues(alpha: 0.35),
+                  ),
+                ),
+                child: Row(
+                  children: <Widget>[
+                    Container(
+                      width: 36,
+                      height: 36,
+                      decoration: BoxDecoration(
+                        color: AppTheme.emeraldLight.withValues(alpha: 0.16),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: const Icon(
+                        Icons.meeting_room_rounded,
+                        color: AppTheme.emeraldLight,
+                        size: 19,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text(
+                            'Ведущий: ${room.hostName}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 13.5,
+                            ),
+                          ),
+                          Text(
+                            'Комната #${room.roomCode} • Игроков: ${room.currentPlayers}/${room.maxPlayers}',
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              color: AppTheme.mutedText,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    GameActionButton(
+                      label: 'Войти',
+                      icon: Icons.login_rounded,
+                      variant: GameButtonVariant.primary,
+                      compact: true,
+                      onPressed: () => _handleQuickJoinPublicRoom(room),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ],
+      ),
     );
   }
 
@@ -584,6 +825,42 @@ class _MultiplayerLobbyViewState extends State<MultiplayerLobbyView> {
           accentColor: AppTheme.gold,
           child: Column(
             children: <Widget>[
+              if (mp.isSpectator) ...<Widget>[
+                Container(
+                  margin: const EdgeInsets.only(bottom: 10),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: AppTheme.amberLight.withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: AppTheme.amberLight.withValues(alpha: 0.55),
+                    ),
+                  ),
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Icon(
+                        Icons.tv_rounded,
+                        size: 16,
+                        color: AppTheme.amberLight,
+                      ),
+                      SizedBox(width: 7),
+                      Flexible(
+                        child: Text(
+                          'РЕЖИМ ИГРОВОГО СТОЛА (ТВ / ЗРИТЕЛЬ)',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: 0.8,
+                            color: AppTheme.amberLight,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
               const Text(
                 'КОД КОМНАТЫ ДЛЯ ПОДКЛЮЧЕНИЯ',
                 style: TextStyle(
@@ -657,6 +934,18 @@ class _MultiplayerLobbyViewState extends State<MultiplayerLobbyView> {
               ),
               const SizedBox(height: 10),
               _buildConnectionStatusBadge(mp),
+              if (mp.spectatorCount > 0) ...<Widget>[
+                const SizedBox(height: 6),
+                Text(
+                  '📺 Подключено экранов зрителей (ТВ): ${mp.spectatorCount}',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 11.8,
+                    fontWeight: FontWeight.w700,
+                    color: AppTheme.amberLight,
+                  ),
+                ),
+              ],
               if (mp.isHost) ...<Widget>[
                 const SizedBox(height: 8),
                 const Text(
@@ -714,6 +1003,28 @@ class _MultiplayerLobbyViewState extends State<MultiplayerLobbyView> {
                   ],
                 ),
                 const SizedBox(height: 12),
+                SwitchListTile.adaptive(
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                  activeTrackColor: AppTheme.emeraldLight,
+                  title: const Text(
+                    'Открытая комната (видна всем онлайн)',
+                    style: TextStyle(
+                      fontSize: 13.2,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  subtitle: const Text(
+                    'Любой посетитель сайта сможет присоединиться в 1 клик',
+                    style: TextStyle(
+                      fontSize: 11.3,
+                      color: AppTheme.mutedText,
+                    ),
+                  ),
+                  value: mp.isPublicRoom,
+                  onChanged: mp.setPublicRoom,
+                ),
+                const SizedBox(height: 8),
                 GameActionButton(
                   label: mp.canAddBot
                       ? 'Добавить ИИ-бота в свободный слот'
@@ -745,11 +1056,11 @@ class _MultiplayerLobbyViewState extends State<MultiplayerLobbyView> {
                     ),
                   ),
                   if (!mp.isHost)
-                    const Chip(
+                    Chip(
                       visualDensity: VisualDensity.compact,
                       label: Text(
-                        'Гость',
-                        style: TextStyle(fontSize: 11.5),
+                        mp.isSpectator ? '📺 ТВ / Зритель' : 'Гость',
+                        style: const TextStyle(fontSize: 11.5),
                       ),
                     ),
                 ],
@@ -781,19 +1092,21 @@ class _MultiplayerLobbyViewState extends State<MultiplayerLobbyView> {
                     borderRadius: BorderRadius.circular(14),
                     border: Border.all(color: Colors.white12),
                   ),
-                  child: const Row(
+                  child: Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: <Widget>[
-                      SizedBox(
+                      const SizedBox(
                         width: 16,
                         height: 16,
                         child: CircularProgressIndicator(strokeWidth: 2.2),
                       ),
-                      SizedBox(width: 12),
+                      const SizedBox(width: 12),
                       Flexible(
                         child: Text(
-                          'Ожидание старта игры создателем комнаты...',
-                          style: TextStyle(
+                          mp.isSpectator
+                              ? 'Экран игрового стола готов! Подключайтесь со смартфонов по коду или QR выше...'
+                              : 'Ожидание старта игры создателем комнаты...',
+                          style: const TextStyle(
                             fontWeight: FontWeight.w700,
                             fontSize: 13.5,
                           ),

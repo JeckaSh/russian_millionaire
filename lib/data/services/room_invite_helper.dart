@@ -31,15 +31,36 @@ class RoomInviteLinkHelper {
     return null;
   }
 
+  /// Checks whether the invite URI requests opening the room directly in
+  /// Big-Screen / TV Spectator mode (`?room=123456&tv=1` or `&spectate=1`).
+  static bool isSpectatorInviteUri(Uri uri) {
+    final tv = uri.queryParameters['tv'] ?? uri.queryParameters['spectate'];
+    if (tv == '1' || tv == 'true') return true;
+    if (uri.fragment.contains('tv=1') || uri.fragment.contains('spectate=1')) {
+      return true;
+    }
+    return false;
+  }
+
   /// Builds a direct shareable room invite link (`https://.../?room=123456`)
   /// preserving the deployment base path (such as `/white_city_monopoly/`).
-  static String buildInviteUrl(String roomCode, {Uri? currentUri}) {
+  static String buildInviteUrl(
+    String roomCode, {
+    Uri? currentUri,
+    bool spectator = false,
+  }) {
     final cleanedCode = _normalizeRoomCode(roomCode) ?? roomCode.trim();
     final base = currentUri ?? webPlatformBridge.currentBrowserUri;
 
     if (base.scheme == 'http' || base.scheme == 'https') {
       final params = Map<String, String>.of(base.queryParameters);
       params['room'] = cleanedCode;
+      if (spectator) {
+        params['tv'] = '1';
+      } else {
+        params.remove('tv');
+        params.remove('spectate');
+      }
       final cleanPath = base.path.isEmpty ? '/' : base.path;
       return Uri(
         scheme: base.scheme,
@@ -50,7 +71,9 @@ class RoomInviteLinkHelper {
       ).toString();
     }
 
-    return '$fallbackPagesBaseUrl?room=$cleanedCode';
+    return spectator
+        ? '$fallbackPagesBaseUrl?room=$cleanedCode&tv=1'
+        : '$fallbackPagesBaseUrl?room=$cleanedCode';
   }
 
   static String? _normalizeRoomCode(String? raw) {

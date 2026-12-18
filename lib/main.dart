@@ -53,6 +53,8 @@ class _BelyMonopolyAppState extends State<BelyMonopolyApp> {
   late final bool _ownsSettings;
   late final bool _ownsMultiplayer;
   String? _initialInviteRoomCode;
+  bool _initialInviteAsSpectator = false;
+  int _lastRecordedStatsToken = 0;
 
   @override
   void initState() {
@@ -67,12 +69,16 @@ class _BelyMonopolyAppState extends State<BelyMonopolyApp> {
     _multiplayerService = widget.multiplayerService ?? MultiplayerService();
 
     _multiplayerService.attachViewModel(_viewModel);
+    _lastRecordedStatsToken = _viewModel.completedMatchStatsToken;
     _settingsService.addListener(_syncLobbyNickname);
+    _viewModel.addListener(_handleViewModelMatchCompletion);
 
     final launchUri = widget.initialUri ?? webPlatformBridge.currentBrowserUri;
     _initialInviteRoomCode = RoomInviteLinkHelper.extractRoomCodeFromUri(
       launchUri,
     );
+    _initialInviteAsSpectator =
+        RoomInviteLinkHelper.isSpectatorInviteUri(launchUri);
 
     _bootstrapApp();
   }
@@ -96,18 +102,22 @@ class _BelyMonopolyAppState extends State<BelyMonopolyApp> {
       }
     }
 
-    // 2. Otherwise auto-join room if opened via direct invite URL (?room=123456)
+    // 2. Otherwise auto-join room if opened via direct invite URL (?room=123456 or ?room=123456&tv=1)
     final inviteCode = _initialInviteRoomCode;
     if (inviteCode != null &&
         _multiplayerService.status == MultiplayerStatus.idle &&
         _viewModel.phase == TurnPhase.setup) {
       webPlatformBridge.clearRoomQueryParamFromUrl();
-      final joined = await _multiplayerService.joinRoom(
-        code: inviteCode,
-        nickname: _settingsService.nickname,
-      );
-      if (joined && _settingsService.preferredToken != TokenKind.car) {
-        _multiplayerService.updateMyToken(_settingsService.preferredToken);
+      if (_initialInviteAsSpectator) {
+        await _multiplayerService.joinAsSpectator(code: inviteCode);
+      } else {
+        final joined = await _multiplayerService.joinRoom(
+          code: inviteCode,
+          nickname: _settingsService.nickname,
+        );
+        if (joined && _settingsService.preferredToken != TokenKind.car) {
+          _multiplayerService.updateMyToken(_settingsService.preferredToken);
+        }
       }
     }
   }
@@ -116,8 +126,41 @@ class _BelyMonopolyAppState extends State<BelyMonopolyApp> {
     _multiplayerService.updateMyNickname(_settingsService.nickname);
   }
 
+  void _handleViewModelMatchCompletion() {
+    final token = _viewModel.completedMatchStatsToken;
+    if (token == _lastRecordedStatsToken ||
+        _viewModel.phase != TurnPhase.gameOver) {
+      return;
+    }
+    _lastRecordedStatsToken = token;
+    if (_viewModel.isSpectator) return;
+
+    Player? profilePlayer;
+    if (_viewModel.isMultiplayer) {
+      profilePlayer = _viewModel.localPlayer;
+    } else {
+      final humans = _viewModel.players.where((p) => !p.isBot).toList();
+      if (humans.isEmpty) return;
+      profilePlayer = humans.firstWhere(
+        (p) => p.name == _settingsService.nickname,
+        orElse: () => humans.first,
+      );
+    }
+    if (profilePlayer == null) return;
+
+    final didWin = _viewModel.winner?.id == profilePlayer.id;
+    final finalWorth = profilePlayer.isBankrupt
+        ? 0
+        : _viewModel.calculateNetWorth(profilePlayer.id);
+    _settingsService.recordCompletedMatch(
+      didWin: didWin,
+      finalNetWorth: finalWorth,
+    );
+  }
+
   @override
   void dispose() {
+    _viewModel.removeListener(_handleViewModelMatchCompletion);
     _settingsService.removeListener(_syncLobbyNickname);
     if (_ownsMultiplayer) {
       _multiplayerService.dispose();

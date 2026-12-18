@@ -8,6 +8,7 @@ import '../../../../data/services/game_storage_service.dart';
 import '../../../../domain/models/board_tile.dart';
 import '../../../../domain/models/chronicle_entry.dart';
 import '../../../../domain/models/event_card.dart';
+import '../../../../domain/models/match_analytics_models.dart';
 import '../../../../domain/models/multiplayer_models.dart';
 import '../../../../domain/models/player.dart';
 import '../../../../domain/models/trade_and_auction_models.dart';
@@ -134,6 +135,39 @@ class GameViewModel extends ChangeNotifier {
 
   String? _pendingCreditorId;
   String? get pendingCreditorId => _pendingCreditorId;
+  int? _pendingRentTileIndex;
+
+  final List<NetWorthRoundPoint> _netWorthHistory = <NetWorthRoundPoint>[];
+  List<NetWorthRoundPoint> get netWorthHistory =>
+      List<NetWorthRoundPoint>.unmodifiable(_netWorthHistory);
+
+  final Map<int, int> _rentEarnedByTile = <int, int>{};
+  Map<int, int> get rentEarnedByTile =>
+      Map<int, int>.unmodifiable(_rentEarnedByTile);
+
+  int _completedMatchStatsToken = 0;
+  int get completedMatchStatsToken => _completedMatchStatsToken;
+
+  MostProfitableStreetSummary? get mostProfitableStreet {
+    int? bestTileIdx;
+    var bestRent = 0;
+    for (final entry in _rentEarnedByTile.entries) {
+      if (entry.value > bestRent &&
+          entry.key >= 0 &&
+          entry.key < tiles.length) {
+        bestRent = entry.value;
+        bestTileIdx = entry.key;
+      }
+    }
+    if (bestTileIdx == null || bestRent <= 0) return null;
+    final tile = tiles[bestTileIdx];
+    final owner = playerById(propertyStateOf(bestTileIdx).ownerId);
+    return MostProfitableStreetSummary(
+      tile: tile,
+      totalRentCollected: bestRent,
+      owner: owner,
+    );
+  }
 
   Player? _winner;
   Player? get winner => _winner;
@@ -152,6 +186,9 @@ class GameViewModel extends ChangeNotifier {
 
   bool _isMultiplayerHost = false;
   bool get isMultiplayerHost => _isMultiplayerHost;
+
+  bool _isSpectator = false;
+  bool get isSpectator => _isSpectator;
 
   String? _roomCode;
   String? get roomCode => _roomCode;
@@ -412,10 +449,14 @@ class GameViewModel extends ChangeNotifier {
     _bannerSeq = 0;
     _lastBotTradeTurnByPlayer.clear();
     _pendingCreditorId = null;
+    _pendingRentTileIndex = null;
     _winner = null;
     _selectedTileIndex = 0;
     _turnNumber = 1;
     _chronicle.clear();
+    _netWorthHistory.clear();
+    _rentEarnedByTile.clear();
+    _captureNetWorthRoundPoint(1);
 
     final shouldRollOff =
         (determineOrderByDice ?? enableTurnOrderRollOff) && _players.length >= 2;
@@ -488,8 +529,34 @@ class GameViewModel extends ChangeNotifier {
       _rollOffState = null;
       _latestBanner = null;
       _pendingCreditorId = null;
+      _pendingRentTileIndex = null;
       _winner = null;
       _selectedTileIndex = currentPlayer?.position ?? 0;
+
+      _netWorthHistory.clear();
+      final rawHistory = data['netWorthHistory'] as List<dynamic>?;
+      if (rawHistory != null) {
+        for (final item in rawHistory) {
+          if (item is Map<String, dynamic>) {
+            _netWorthHistory.add(NetWorthRoundPoint.fromJson(item));
+          }
+        }
+      }
+      if (_netWorthHistory.isEmpty) {
+        _captureNetWorthRoundPoint(_turnNumber);
+      }
+
+      _rentEarnedByTile.clear();
+      final rawRentMap = data['rentEarnedByTile'] as Map<String, dynamic>?;
+      if (rawRentMap != null) {
+        for (final entry in rawRentMap.entries) {
+          final k = int.tryParse(entry.key);
+          final v = (entry.value as num?)?.toInt() ?? 0;
+          if (k != null && v > 0) {
+            _rentEarnedByTile[k] = v;
+          }
+        }
+      }
 
       _chronicle.clear();
       final rawChronicle = data['chronicle'] as List<dynamic>?;
@@ -556,6 +623,7 @@ class GameViewModel extends ChangeNotifier {
     _cancelInactivityTimer();
     _isMultiplayer = false;
     _isMultiplayerHost = false;
+    _isSpectator = false;
     _roomCode = null;
     _localPlayerId = null;
     _onBroadcastSnapshot = null;
@@ -578,6 +646,7 @@ class GameViewModel extends ChangeNotifier {
     _sessionGeneration++;
     _isMultiplayer = true;
     _isMultiplayerHost = true;
+    _isSpectator = false;
     _roomCode = roomCode;
     _localPlayerId = localPlayerId;
     _onBroadcastSnapshot = onBroadcastSnapshot;
@@ -634,10 +703,14 @@ class GameViewModel extends ChangeNotifier {
     _bannerSeq = 0;
     _lastBotTradeTurnByPlayer.clear();
     _pendingCreditorId = null;
+    _pendingRentTileIndex = null;
     _winner = null;
     _selectedTileIndex = 0;
     _turnNumber = 1;
     _chronicle.clear();
+    _netWorthHistory.clear();
+    _rentEarnedByTile.clear();
+    _captureNetWorthRoundPoint(1);
 
     final shouldRollOff =
         (determineOrderByDice ?? enableTurnOrderRollOff) && _players.length >= 2;
@@ -899,6 +972,8 @@ class GameViewModel extends ChangeNotifier {
     _rollOffState = null;
     _currentPlayerIndex = 0;
     _phase = TurnPhase.waitingForRoll;
+    _netWorthHistory.clear();
+    _captureNetWorthRoundPoint(1);
     await _persistState();
     _safeNotify();
     _scheduleBotIfNeeded();
@@ -978,6 +1053,7 @@ class GameViewModel extends ChangeNotifier {
     _sessionGeneration++;
     _isMultiplayer = true;
     _isMultiplayerHost = false;
+    _isSpectator = false;
     _roomCode = roomCode;
     _localPlayerId = localPlayerId;
     _onBroadcastSnapshot = null;
@@ -987,6 +1063,31 @@ class GameViewModel extends ChangeNotifier {
     _lastAppliedSnapshotSeq = -1;
     if (initialSnapshot != null) {
       applyMultiplayerSnapshot(initialSnapshot);
+    }
+  }
+
+  /// Configures the game in TV / Living-Room Spectator mode (`localPlayerId == null`),
+  /// displaying the full board, dice, banners, and live state without occupying a player seat.
+  void configureMultiplayerSpectator({
+    required String roomCode,
+    Map<String, dynamic>? initialSnapshot,
+  }) {
+    _cancelInactivityTimer();
+    _sessionGeneration++;
+    _isMultiplayer = true;
+    _isMultiplayerHost = false;
+    _isSpectator = true;
+    _roomCode = roomCode;
+    _localPlayerId = null;
+    _onBroadcastSnapshot = null;
+    _onSendRemoteAction = null;
+    _onPlayerInactivityTimeout = null;
+    _lastLocalActivityPingAt = null;
+    _lastAppliedSnapshotSeq = -1;
+    if (initialSnapshot != null) {
+      applyMultiplayerSnapshot(initialSnapshot);
+    } else {
+      _safeNotify();
     }
   }
 
@@ -1032,6 +1133,7 @@ class GameViewModel extends ChangeNotifier {
     _sessionGeneration++;
     _isMultiplayer = true;
     _isMultiplayerHost = true;
+    _isSpectator = false;
     _roomCode = roomCode;
     _localPlayerId = localPlayerId;
     _onSendRemoteAction = null;
@@ -1087,6 +1189,11 @@ class GameViewModel extends ChangeNotifier {
       'phase': _phase.index,
       'inactivityRemainingMs': remainingMs,
       'chronicle': _chronicle.take(45).map((e) => e.toJson()).toList(),
+      'netWorthHistory': _netWorthHistory.map((p) => p.toJson()).toList(),
+      'rentEarnedByTile': <String, int>{
+        for (final entry in _rentEarnedByTile.entries)
+          entry.key.toString(): entry.value,
+      },
     };
   }
 
@@ -1140,8 +1247,35 @@ class GameViewModel extends ChangeNotifier {
     _turnNumber = (snapshot['turnNumber'] as int?) ?? 1;
     _snapshotSeq = max(_snapshotSeq, (snapshot['seq'] as int?) ?? 0);
 
+    final prevPhase = _phase;
     final phaseIdx = (snapshot['phase'] as int?) ?? 1;
     _phase = TurnPhase.values[phaseIdx.clamp(0, TurnPhase.values.length - 1)];
+
+    final rawNetWorthHist =
+        snapshot['netWorthHistory'] as List<dynamic>? ?? <dynamic>[];
+    _netWorthHistory
+      ..clear()
+      ..addAll(
+        rawNetWorthHist
+            .whereType<Map<String, dynamic>>()
+            .map(NetWorthRoundPoint.fromJson),
+      );
+
+    _rentEarnedByTile.clear();
+    final rawRentMap = snapshot['rentEarnedByTile'] as Map<String, dynamic>?;
+    if (rawRentMap != null) {
+      for (final entry in rawRentMap.entries) {
+        final k = int.tryParse(entry.key);
+        final v = (entry.value as num?)?.toInt() ?? 0;
+        if (k != null && v > 0) {
+          _rentEarnedByTile[k] = v;
+        }
+      }
+    }
+
+    if (_phase == TurnPhase.gameOver && prevPhase != TurnPhase.gameOver) {
+      _completedMatchStatsToken++;
+    }
 
     final cardId = snapshot['activeEventCardId'] as String?;
     _activeEventCard = _findCardById(cardId);
@@ -2265,7 +2399,12 @@ class GameViewModel extends ChangeNotifier {
             balanceAfter: afterCash,
             tileIndex: tile.index,
           );
-          _applyCharge(actor, rent, creditorId: prop.ownerId);
+          _applyCharge(
+            actor,
+            rent,
+            creditorId: prop.ownerId,
+            rentTileIndex: tile.index,
+          );
         }
     }
   }
@@ -3444,7 +3583,12 @@ class GameViewModel extends ChangeNotifier {
     );
   }
 
-  void _applyCharge(Player debtor, int amount, {required String? creditorId}) {
+  void _applyCharge(
+    Player debtor,
+    int amount, {
+    required String? creditorId,
+    int? rentTileIndex,
+  }) {
     final updatedCash = debtor.cash - amount;
     _updatePlayer(debtor.copyWith(cash: updatedCash));
 
@@ -3456,12 +3600,17 @@ class GameViewModel extends ChangeNotifier {
           _updatePlayer(
             creditor.copyWith(cash: creditor.cash + actualImmediate),
           );
+          if (rentTileIndex != null) {
+            _rentEarnedByTile[rentTileIndex] =
+                (_rentEarnedByTile[rentTileIndex] ?? 0) + actualImmediate;
+          }
         }
       }
     }
 
     if (updatedCash < 0) {
       _pendingCreditorId = creditorId;
+      _pendingRentTileIndex = rentTileIndex;
       _enterDebtOrBankruptcy();
       return;
     }
@@ -3574,6 +3723,11 @@ class GameViewModel extends ChangeNotifier {
         newActorCash >= 0 ? raisedAmount - newActorCash : raisedAmount;
     if (neededPart > 0) {
       _updatePlayer(creditor.copyWith(cash: creditor.cash + neededPart));
+      final rentIdx = _pendingRentTileIndex;
+      if (rentIdx != null) {
+        _rentEarnedByTile[rentIdx] =
+            (_rentEarnedByTile[rentIdx] ?? 0) + neededPart;
+      }
     }
   }
 
@@ -3582,6 +3736,7 @@ class GameViewModel extends ChangeNotifier {
     if (actor == null || _phase != TurnPhase.resolvingDebt) return;
     if (actor.cash >= 0) {
       _pendingCreditorId = null;
+      _pendingRentTileIndex = null;
       _recordEvent(
         actor: actor,
         category: ChronicleCategory.system,
@@ -3874,6 +4029,7 @@ class GameViewModel extends ChangeNotifier {
     );
     _updatePlayer(bankrupted);
     _pendingCreditorId = null;
+    _pendingRentTileIndex = null;
     _extraRollGranted = false;
     _consecutiveDoubles = 0;
 
@@ -3890,7 +4046,9 @@ class GameViewModel extends ChangeNotifier {
     final activePlayers = _players.where((p) => !p.isBankrupt).toList();
     if (activePlayers.length <= 1) {
       _winner = activePlayers.isEmpty ? bankrupted : activePlayers.first;
+      _finalizeMatchAnalyticsBeforeGameOver();
       _phase = TurnPhase.gameOver;
+      _completedMatchStatsToken++;
       _recordEvent(
         actor: _winner,
         category: ChronicleCategory.system,
@@ -3924,7 +4082,9 @@ class GameViewModel extends ChangeNotifier {
       (a, b) => calculateNetWorth(b.id).compareTo(calculateNetWorth(a.id)),
     );
     _winner = activePlayers.first;
+    _finalizeMatchAnalyticsBeforeGameOver();
     _phase = TurnPhase.gameOver;
+    _completedMatchStatsToken++;
     _recordEvent(
       actor: _winner,
       category: ChronicleCategory.system,
@@ -3987,7 +4147,9 @@ class GameViewModel extends ChangeNotifier {
     if (activeCount <= 1) {
       final remaining = _players.where((p) => !p.isBankrupt).toList();
       _winner = remaining.isEmpty ? _players.first : remaining.first;
+      _finalizeMatchAnalyticsBeforeGameOver();
       _phase = TurnPhase.gameOver;
+      _completedMatchStatsToken++;
       _storageService.clearSavedGame();
       _hasSavedSession = false;
       _safeNotify();
@@ -3995,14 +4157,19 @@ class GameViewModel extends ChangeNotifier {
     }
 
     var nextIndex = _currentPlayerIndex;
+    var advancedRound = false;
     for (var i = 0; i < _players.length; i++) {
       nextIndex = (nextIndex + 1) % _players.length;
       if (nextIndex == 0) {
         _turnNumber++;
+        advancedRound = true;
       }
       if (!_players[nextIndex].isBankrupt) {
         break;
       }
+    }
+    if (advancedRound) {
+      _captureNetWorthRoundPoint(_turnNumber);
     }
 
     _currentPlayerIndex = nextIndex;
@@ -4015,6 +4182,7 @@ class GameViewModel extends ChangeNotifier {
     _mortgageTransferBatchTotal = 0;
     _advanceTurnAfterMortgageTransfers = false;
     _pendingCreditorId = null;
+    _pendingRentTileIndex = null;
     _phase = TurnPhase.waitingForRoll;
     _selectedTileIndex = currentPlayer?.position ?? 0;
 
@@ -4241,6 +4409,57 @@ class GameViewModel extends ChangeNotifier {
     return 'клеток';
   }
 
+  void _captureNetWorthRoundPoint([int? explicitRound]) {
+    if (_players.isEmpty) return;
+    final r = explicitRound ?? _turnNumber;
+    final snapshotMap = <String, int>{
+      for (final p in _players)
+        p.id: p.isBankrupt ? 0 : max(0, calculateNetWorth(p.id)),
+    };
+    if (_netWorthHistory.isNotEmpty && _netWorthHistory.last.round == r) {
+      _netWorthHistory[_netWorthHistory.length - 1] = NetWorthRoundPoint(
+        round: r,
+        netWorthByPlayer: snapshotMap,
+      );
+    } else {
+      _netWorthHistory.add(
+        NetWorthRoundPoint(
+          round: r,
+          netWorthByPlayer: snapshotMap,
+        ),
+      );
+    }
+  }
+
+  void _finalizeMatchAnalyticsBeforeGameOver() {
+    if (_players.isEmpty) return;
+    if (_netWorthHistory.isEmpty) {
+      _captureNetWorthRoundPoint(1);
+    }
+    final lastRecordedRound = _netWorthHistory.last.round;
+    final finalRound = _netWorthHistory.length == 1
+        ? max(_turnNumber, lastRecordedRound + 1)
+        : max(_turnNumber, lastRecordedRound);
+    final finalMap = <String, int>{
+      for (final p in _players)
+        p.id: p.isBankrupt ? 0 : max(0, calculateNetWorth(p.id)),
+    };
+    if (_netWorthHistory.length >= 2 &&
+        _netWorthHistory.last.round == finalRound) {
+      _netWorthHistory[_netWorthHistory.length - 1] = NetWorthRoundPoint(
+        round: finalRound,
+        netWorthByPlayer: finalMap,
+      );
+    } else {
+      _netWorthHistory.add(
+        NetWorthRoundPoint(
+          round: finalRound,
+          netWorthByPlayer: finalMap,
+        ),
+      );
+    }
+  }
+
   Future<void> _persistState() async {
     if (_isMultiplayer) return;
     if (_phase == TurnPhase.setup ||
@@ -4258,6 +4477,11 @@ class GameViewModel extends ChangeNotifier {
       'turnNumber': _turnNumber,
       'phase': _phase.index,
       'chronicle': _chronicle.take(35).map((e) => e.toJson()).toList(),
+      'netWorthHistory': _netWorthHistory.map((p) => p.toJson()).toList(),
+      'rentEarnedByTile': <String, int>{
+        for (final entry in _rentEarnedByTile.entries)
+          entry.key.toString(): entry.value,
+      },
     };
     await _storageService.saveGame(payload);
     _hasSavedSession = true;
