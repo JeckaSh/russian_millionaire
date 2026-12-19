@@ -27,6 +27,7 @@ import 'settings_view.dart';
 import 'setup_lobby_view.dart';
 import 'tile_details_sheet.dart';
 import 'trade_sheet.dart';
+import 'turn_handoff_overlay.dart';
 import 'turn_order_overlay.dart';
 import 'victory_analytics_overlay.dart';
 
@@ -67,6 +68,7 @@ class _GameScreenState extends State<GameScreen> {
     super.initState();
     _flameGame = BelyMonopolyGame(
       viewModel: widget.viewModel,
+      settingsService: widget.settingsService,
       onInspectTile: (tileIndex) {
         if (!mounted) return;
         showTileDetailsSheet(
@@ -500,6 +502,10 @@ class _GameScreenState extends State<GameScreen> {
                   child:
                       MortgageTransferOverlayCard(viewModel: widget.viewModel),
                 ),
+              if (widget.viewModel.awaitingTurnHandoff)
+                Positioned.fill(
+                  child: TurnHandoffOverlayCard(viewModel: widget.viewModel),
+                ),
               if (widget.viewModel.phase == TurnPhase.gameOver)
                 Positioned.fill(child: _buildVictoryOverlay(context)),
               Positioned.fill(
@@ -560,6 +566,10 @@ class _GameScreenState extends State<GameScreen> {
                 Positioned.fill(
                   child:
                       MortgageTransferOverlayCard(viewModel: widget.viewModel),
+                ),
+              if (widget.viewModel.awaitingTurnHandoff)
+                Positioned.fill(
+                  child: TurnHandoffOverlayCard(viewModel: widget.viewModel),
                 ),
               if (widget.viewModel.phase == TurnPhase.gameOver)
                 Positioned.fill(child: _buildVictoryOverlay(context)),
@@ -1244,48 +1254,112 @@ class _GameScreenState extends State<GameScreen> {
 
   Widget _buildCameraFloatingControls() {
     final following = widget.viewModel.cameraFollowActive;
-    return Container(
-      decoration: BoxDecoration(
-        color: AppTheme.surfaceCard.withValues(alpha: 0.92),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: AppTheme.subtleBorder),
-        boxShadow: const <BoxShadow>[
-          BoxShadow(
-            color: Colors.black38,
-            blurRadius: 10,
-            offset: Offset(0, 4),
-          ),
-        ],
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          IconButton(
-            tooltip: following ? 'Отключить автофокус' : 'Следить за фишкой',
-            visualDensity: VisualDensity.compact,
-            icon: Icon(
-              following
-                  ? Icons.my_location_rounded
-                  : Icons.location_searching_rounded,
-              color: following ? AppTheme.goldLight : AppTheme.ivory,
-              size: 19,
+    final heatmap = widget.viewModel.investorHeatmapActive;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Container(
+          decoration: BoxDecoration(
+            color: AppTheme.surfaceCard.withValues(alpha: 0.92),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: heatmap
+                  ? AppTheme.amberLight.withValues(alpha: 0.65)
+                  : AppTheme.subtleBorder,
             ),
-            onPressed: widget.viewModel.toggleCameraFollow,
+            boxShadow: const <BoxShadow>[
+              BoxShadow(
+                color: Colors.black38,
+                blurRadius: 10,
+                offset: Offset(0, 4),
+              ),
+            ],
           ),
-          Container(width: 1, height: 18, color: Colors.white12),
-          IconButton(
-            tooltip: 'Показать всё поле',
-            visualDensity: VisualDensity.compact,
-            icon: const Icon(Icons.zoom_out_map_rounded, size: 19),
-            onPressed: () {
-              if (widget.viewModel.cameraFollowActive) {
-                widget.viewModel.toggleCameraFollow();
-              }
-              _flameGame.resetCameraOverview();
-            },
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              IconButton(
+                tooltip: heatmap
+                    ? 'Скрыть тепловую карту инвестора'
+                    : 'Тепловая карта инвестора',
+                visualDensity: VisualDensity.compact,
+                icon: Icon(
+                  heatmap ? Icons.layers_rounded : Icons.layers_outlined,
+                  color: heatmap ? AppTheme.amberLight : AppTheme.ivory,
+                  size: 19,
+                ),
+                onPressed: widget.viewModel.toggleInvestorHeatmap,
+              ),
+              Container(width: 1, height: 18, color: Colors.white12),
+              IconButton(
+                tooltip:
+                    following ? 'Отключить автофокус' : 'Следить за фишкой',
+                visualDensity: VisualDensity.compact,
+                icon: Icon(
+                  following
+                      ? Icons.my_location_rounded
+                      : Icons.location_searching_rounded,
+                  color: following ? AppTheme.goldLight : AppTheme.ivory,
+                  size: 19,
+                ),
+                onPressed: widget.viewModel.toggleCameraFollow,
+              ),
+              Container(width: 1, height: 18, color: Colors.white12),
+              IconButton(
+                tooltip: 'Показать всё поле',
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.zoom_out_map_rounded, size: 19),
+                onPressed: () {
+                  if (widget.viewModel.cameraFollowActive) {
+                    widget.viewModel.toggleCameraFollow();
+                  }
+                  _flameGame.resetCameraOverview();
+                },
+              ),
+            ],
+          ),
+        ),
+        if (heatmap) ...<Widget>[
+          const SizedBox(height: 6),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+            decoration: BoxDecoration(
+              color: AppTheme.surfaceCard.withValues(alpha: 0.92),
+              borderRadius: BorderRadius.circular(11),
+              border: Border.all(
+                color: AppTheme.amberLight.withValues(alpha: 0.45),
+              ),
+              boxShadow: const <BoxShadow>[
+                BoxShadow(
+                  color: Colors.black38,
+                  blurRadius: 8,
+                  offset: Offset(0, 3),
+                ),
+              ],
+            ),
+            child: const Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                _HeatmapLegendDot(
+                  color: Color(0xFFEF4444),
+                  label: 'Опасно',
+                ),
+                SizedBox(width: 8),
+                _HeatmapLegendDot(
+                  color: Color(0xFFF59E0B),
+                  label: 'До монополии',
+                ),
+                SizedBox(width: 8),
+                _HeatmapLegendDot(
+                  color: Color(0xFF10B981),
+                  label: 'Ваш доход',
+                ),
+              ],
+            ),
           ),
         ],
-      ),
+      ],
     );
   }
 
@@ -1802,6 +1876,22 @@ class _GameScreenState extends State<GameScreen> {
 
     final ownedCount = vm.ownedPropertiesOf(actor.id).length;
 
+    if (vm.awaitingTurnHandoff) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          _buildTurnPhaseStatusStrip(vm, actor),
+          GameActionButton(
+            label: 'Ход: ${actor.name} — нажмите, когда готовы',
+            icon: Icons.swap_horiz_rounded,
+            variant: GameButtonVariant.amber,
+            expand: true,
+            onPressed: vm.confirmTurnHandoff,
+          ),
+        ],
+      );
+    }
+
     switch (vm.phase) {
       case TurnPhase.waitingForRoll:
         return Column(
@@ -2279,6 +2369,48 @@ class _GameScreenState extends State<GameScreen> {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _HeatmapLegendDot extends StatelessWidget {
+  const _HeatmapLegendDot({
+    required this.color,
+    required this.label,
+  });
+
+  final Color color;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Container(
+          width: 8,
+          height: 8,
+          decoration: BoxDecoration(
+            color: color,
+            shape: BoxShape.circle,
+            boxShadow: <BoxShadow>[
+              BoxShadow(
+                color: color.withValues(alpha: 0.55),
+                blurRadius: 4,
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(width: 4),
+        Text(
+          label,
+          style: const TextStyle(
+            fontSize: 10.2,
+            fontWeight: FontWeight.w800,
+            color: AppTheme.ivory,
+          ),
+        ),
+      ],
     );
   }
 }

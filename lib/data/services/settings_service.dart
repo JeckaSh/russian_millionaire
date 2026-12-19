@@ -9,6 +9,8 @@ class SettingsService extends ChangeNotifier {
   static const String _matchesPlayedKey = 'bely_monopoly_stats_matches_v1';
   static const String _matchesWonKey = 'bely_monopoly_stats_wins_v1';
   static const String _highestNetWorthKey = 'bely_monopoly_stats_best_worth_v1';
+  static const String _cinematicCameraKey =
+      'bely_monopoly_cinematic_camera_v1';
   static const String defaultNickname = 'Игрок';
 
   String _nickname = defaultNickname;
@@ -25,6 +27,9 @@ class SettingsService extends ChangeNotifier {
 
   int _highestNetWorth = 0;
   int get highestNetWorth => _highestNetWorth;
+
+  bool _cinematicCameraEnabled = true;
+  bool get cinematicCameraEnabled => _cinematicCameraEnabled;
 
   int get winRatePercent => _matchesPlayed <= 0
       ? 0
@@ -51,6 +56,7 @@ class SettingsService extends ChangeNotifier {
     _matchesPlayed = prefs.getInt(_matchesPlayedKey) ?? 0;
     _matchesWon = prefs.getInt(_matchesWonKey) ?? 0;
     _highestNetWorth = prefs.getInt(_highestNetWorthKey) ?? 0;
+    _cinematicCameraEnabled = prefs.getBool(_cinematicCameraKey) ?? true;
     _loaded = true;
     notifyListeners();
   }
@@ -70,6 +76,14 @@ class SettingsService extends ChangeNotifier {
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_tokenKey, token.name);
+  }
+
+  Future<void> setCinematicCameraEnabled(bool enabled) async {
+    if (_cinematicCameraEnabled == enabled) return;
+    _cinematicCameraEnabled = enabled;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_cinematicCameraKey, enabled);
   }
 
   Future<void> recordCompletedMatch({

@@ -5,21 +5,39 @@ import 'package:flame/events.dart';
 import 'package:flame/game.dart';
 import 'package:flutter/material.dart';
 
+import '../../../../data/services/settings_service.dart';
 import '../view_models/game_view_model.dart';
 import 'board_layout_geometry.dart';
 import 'dice_pair_component.dart';
 import 'monopoly_board_component.dart';
 import 'player_token_component.dart';
 
+enum _CinematicFocusPhase {
+  idle,
+  zoomingIn,
+  holding,
+  returning,
+}
+
 class BelyMonopolyGame extends FlameGame
     with ScaleDetector, TapCallbacks, ScrollDetector {
   BelyMonopolyGame({
     required this.viewModel,
     required this.onInspectTile,
+    this.settingsService,
   });
 
   final GameViewModel viewModel;
   final ValueChanged<int> onInspectTile;
+  final SettingsService? settingsService;
+
+  bool get isCinematicCameraEnabled =>
+      settingsService?.cinematicCameraEnabled ?? true;
+
+  bool get isCinematicFocusActive =>
+      _cinematicPhase != _CinematicFocusPhase.idle;
+  double get currentZoomMultiplier => _userZoomMultiplier;
+  Vector2 get currentCameraTarget => _cameraTarget.clone();
 
   late final World _boardWorld;
   late final CameraComponent _boardCamera;
@@ -31,6 +49,23 @@ class BelyMonopolyGame extends FlameGame
   double _userZoomMultiplier = 1.0;
   double _scaleStartMultiplier = 1.0;
   Vector2 _cameraTarget = Vector2.all(BoardLayoutGeometry.boardSize / 2);
+  bool _worldInitialized = false;
+
+  static const double _cinematicZoomInDuration = 0.36;
+  static const double _cinematicReturnDuration = 0.42;
+
+  int _lastHandledCameraFocusSeq = 0;
+  _CinematicFocusPhase _cinematicPhase = _CinematicFocusPhase.idle;
+  double _cinematicPhaseElapsed = 0.0;
+  double _cinematicHoldDuration = 1.0;
+  double _cinematicStartZoom = 1.0;
+  Vector2 _cinematicStartTarget =
+      Vector2.all(BoardLayoutGeometry.boardSize / 2);
+  double _cinematicTargetZoom = 1.85;
+  Vector2 _cinematicDestination =
+      Vector2.all(BoardLayoutGeometry.boardSize / 2);
+  double _preCinematicZoom = 1.0;
+  Vector2 _preCinematicTarget = Vector2.all(BoardLayoutGeometry.boardSize / 2);
 
   @override
   Color backgroundColor() => const Color(0xFF0B1320);
@@ -49,7 +84,9 @@ class BelyMonopolyGame extends FlameGame
       ..viewfinder.position = _cameraTarget.clone();
 
     await addAll(<Component>[_boardWorld, _boardCamera]);
+    _worldInitialized = true;
 
+    _lastHandledCameraFocusSeq = viewModel.latestCameraFocus?.seq ?? 0;
     _syncTokens();
     viewModel.addListener(_handleViewModelUpdate);
     _recalculateFitZoom();
@@ -63,10 +100,45 @@ class BelyMonopolyGame extends FlameGame
 
   void _handleViewModelUpdate() {
     _syncTokens();
+    _checkIncomingCameraFocus();
+  }
+
+  void _checkIncomingCameraFocus() {
+    if (!_worldInitialized) return;
+    final focus = viewModel.latestCameraFocus;
+    if (focus == null || focus.seq == _lastHandledCameraFocusSeq) return;
+    _lastHandledCameraFocusSeq = focus.seq;
+
+    if (!isCinematicCameraEnabled || viewModel.cameraFollowActive) {
+      return;
+    }
+    if (focus.tileIndex < 0 ||
+        focus.tileIndex >= BoardLayoutGeometry.tiles.length) {
+      return;
+    }
+
+    if (_cinematicPhase == _CinematicFocusPhase.idle) {
+      _preCinematicZoom = _userZoomMultiplier;
+      _preCinematicTarget = _cameraTarget.clone();
+    }
+
+    final tileCenter = BoardLayoutGeometry.tiles[focus.tileIndex].center;
+    _cinematicStartZoom = _userZoomMultiplier;
+    _cinematicStartTarget = _cameraTarget.clone();
+    _cinematicTargetZoom = focus.zoom.clamp(1.35, 2.35);
+    _cinematicDestination = Vector2(tileCenter.dx, tileCenter.dy);
+    _cinematicHoldDuration = focus.holdSeconds.clamp(0.35, 2.5);
+    _cinematicPhaseElapsed = 0.0;
+    _cinematicPhase = _CinematicFocusPhase.zoomingIn;
+  }
+
+  void _cancelCinematicFocus() {
+    _cinematicPhase = _CinematicFocusPhase.idle;
+    _cinematicPhaseElapsed = 0.0;
   }
 
   void _syncTokens() {
-    if (!isLoaded) return;
+    if (!_worldInitialized) return;
     final currentIds = viewModel.players.map((p) => p.id).toSet();
 
     for (final obsoleteId
@@ -89,7 +161,7 @@ class BelyMonopolyGame extends FlameGame
   @override
   void onGameResize(Vector2 size) {
     super.onGameResize(size);
-    if (isLoaded) {
+    if (_worldInitialized) {
       _recalculateFitZoom();
     }
   }
@@ -102,6 +174,7 @@ class BelyMonopolyGame extends FlameGame
   }
 
   void resetCameraOverview() {
+    _cancelCinematicFocus();
     _userZoomMultiplier = 1.0;
     _cameraTarget = Vector2.all(BoardLayoutGeometry.boardSize / 2);
     _applyZoomAndClamp();
@@ -110,9 +183,12 @@ class BelyMonopolyGame extends FlameGame
   @override
   void update(double dt) {
     super.update(dt);
-    if (!isLoaded) return;
+    if (!_worldInitialized) return;
 
     if (viewModel.cameraFollowActive) {
+      if (_cinematicPhase != _CinematicFocusPhase.idle) {
+        _cancelCinematicFocus();
+      }
       final active = viewModel.currentPlayer;
       if (active != null) {
         final token = _tokens[active.id];
@@ -127,6 +203,70 @@ class BelyMonopolyGame extends FlameGame
         _cameraTarget.lerp(desiredPos, min(1, dt * 4.5));
         _applyZoomAndClamp();
       }
+      return;
+    }
+
+    if (_cinematicPhase != _CinematicFocusPhase.idle) {
+      if (!isCinematicCameraEnabled) {
+        _userZoomMultiplier = _preCinematicZoom;
+        _cameraTarget = _preCinematicTarget.clone();
+        _cancelCinematicFocus();
+        _applyZoomAndClamp();
+        return;
+      }
+      _updateCinematicFocus(dt);
+    }
+  }
+
+  void _updateCinematicFocus(double dt) {
+    _cinematicPhaseElapsed += dt;
+
+    switch (_cinematicPhase) {
+      case _CinematicFocusPhase.idle:
+        return;
+
+      case _CinematicFocusPhase.zoomingIn:
+        final rawT =
+            (_cinematicPhaseElapsed / _cinematicZoomInDuration).clamp(0.0, 1.0);
+        final t = Curves.easeOutCubic.transform(rawT);
+        _userZoomMultiplier = _cinematicStartZoom +
+            (_cinematicTargetZoom - _cinematicStartZoom) * t;
+        _cameraTarget
+          ..setFrom(_cinematicStartTarget)
+          ..lerp(_cinematicDestination, t);
+        _applyZoomAndClamp();
+        if (rawT >= 1.0) {
+          _cinematicPhase = _CinematicFocusPhase.holding;
+          _cinematicPhaseElapsed = 0.0;
+        }
+
+      case _CinematicFocusPhase.holding:
+        _userZoomMultiplier = _cinematicTargetZoom;
+        _cameraTarget.setFrom(_cinematicDestination);
+        _applyZoomAndClamp();
+        if (_cinematicPhaseElapsed >= _cinematicHoldDuration) {
+          _cinematicStartZoom = _userZoomMultiplier;
+          _cinematicStartTarget = _cameraTarget.clone();
+          _cinematicPhase = _CinematicFocusPhase.returning;
+          _cinematicPhaseElapsed = 0.0;
+        }
+
+      case _CinematicFocusPhase.returning:
+        final rawT =
+            (_cinematicPhaseElapsed / _cinematicReturnDuration).clamp(0.0, 1.0);
+        final t = Curves.easeInOutCubic.transform(rawT);
+        _userZoomMultiplier = _cinematicStartZoom +
+            (_preCinematicZoom - _cinematicStartZoom) * t;
+        _cameraTarget
+          ..setFrom(_cinematicStartTarget)
+          ..lerp(_preCinematicTarget, t);
+        _applyZoomAndClamp();
+        if (rawT >= 1.0) {
+          _userZoomMultiplier = _preCinematicZoom;
+          _cameraTarget = _preCinematicTarget.clone();
+          _cancelCinematicFocus();
+          _applyZoomAndClamp();
+        }
     }
   }
 
@@ -155,6 +295,7 @@ class BelyMonopolyGame extends FlameGame
 
   @override
   void onScaleStart(ScaleStartInfo info) {
+    _cancelCinematicFocus();
     _scaleStartMultiplier = _userZoomMultiplier;
   }
 
@@ -175,6 +316,7 @@ class BelyMonopolyGame extends FlameGame
   @override
   void onScroll(PointerScrollInfo info) {
     if (viewModel.cameraFollowActive) return;
+    _cancelCinematicFocus();
     final factor = info.scrollDelta.global.y < 0 ? 1.12 : 0.9;
     _userZoomMultiplier = (_userZoomMultiplier * factor).clamp(1.0, 2.75);
     _applyZoomAndClamp();
@@ -187,6 +329,9 @@ class BelyMonopolyGame extends FlameGame
 
     // Check center dice tap
     if (_diceComponent.boardHitRect.contains(worldPoint)) {
+      if (viewModel.awaitingTurnHandoff) {
+        return;
+      }
       if (viewModel.phase == TurnPhase.determiningOrder &&
           viewModel.canControlRollOffTurn) {
         viewModel.rollForTurnOrder();

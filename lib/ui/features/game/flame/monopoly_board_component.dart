@@ -5,6 +5,7 @@ import 'package:flame/components.dart';
 import 'package:flutter/material.dart';
 
 import '../../../../domain/models/board_tile.dart';
+import '../../../../domain/models/trade_and_auction_models.dart';
 import '../view_models/game_view_model.dart';
 import 'board_layout_geometry.dart';
 
@@ -32,6 +33,10 @@ class MonopolyBoardComponent extends PositionComponent {
     final tiles = viewModel.tiles;
     for (var i = 0; i < tiles.length; i++) {
       _drawTile(canvas, tiles[i], BoardLayoutGeometry.tiles[i]);
+    }
+
+    if (viewModel.investorHeatmapActive) {
+      _drawInvestorHeatmapLayer(canvas, tiles);
     }
 
     _drawHighlights(canvas);
@@ -1275,6 +1280,101 @@ class MonopolyBoardComponent extends PositionComponent {
           ..color = const Color(0xFF0284C7).withValues(alpha: 0.7 + 0.3 * pulse)
           ..style = PaintingStyle.stroke
           ..strokeWidth = 5.5,
+      );
+    }
+  }
+
+  void _drawInvestorHeatmapLayer(Canvas canvas, List<BoardTile> tiles) {
+    final pulse = 0.5 + 0.5 * sin(_pulseTime * 3.8);
+
+    for (var i = 0; i < tiles.length; i++) {
+      final tile = tiles[i];
+      if (!tile.isPurchasable) continue;
+      final heat = viewModel.classifyTileForInvestorHeatmap(i);
+      if (heat == null) continue;
+
+      final geom = BoardLayoutGeometry.tiles[i];
+      final r = geom.rect;
+
+      final (Color fillAccent, Color badgeFill, String label) = switch (heat) {
+        InvestorTileHeat.highDangerEnemy => (
+          const Color(0xFFEF4444),
+          const Color(0xFFDC2626),
+          'ОПАСНО',
+        ),
+        InvestorTileHeat.monopolyKey => (
+          const Color(0xFFF59E0B),
+          const Color(0xFFD97706),
+          'КЛЮЧ ★',
+        ),
+        InvestorTileHeat.yourAsset => (
+          const Color(0xFF10B981),
+          const Color(0xFF059669),
+          'ДОХОД',
+        ),
+      };
+
+      canvas.drawRect(
+        r.deflate(1.5),
+        Paint()..color = fillAccent.withValues(alpha: 0.16 + 0.08 * pulse),
+      );
+      canvas.drawRect(
+        r.deflate(2.5),
+        Paint()
+          ..color = fillAccent.withValues(alpha: 0.80 + 0.20 * pulse)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 3.8,
+      );
+
+      const h = BoardLayoutGeometry.headerThickness;
+      final hasDistrictBar = tile.group != null;
+      final badgeCenter = switch (geom.side) {
+        TileSide.bottom => Offset(
+          r.center.dx,
+          hasDistrictBar ? r.top + h + 13 : r.bottom - 34,
+        ),
+        TileSide.top => Offset(
+          r.center.dx,
+          hasDistrictBar ? r.top + 18 : r.bottom - 34,
+        ),
+        TileSide.left => Offset(
+          r.left + 44,
+          hasDistrictBar ? r.top + 15 : r.bottom - 26,
+        ),
+        TileSide.right => Offset(
+          r.right - 44,
+          hasDistrictBar ? r.top + 15 : r.bottom - 26,
+        ),
+        TileSide.corner => r.center,
+      };
+
+      final pillRect = Rect.fromCenter(
+        center: badgeCenter,
+        width: 72,
+        height: 17,
+      );
+      final pillRRect =
+          RRect.fromRectAndRadius(pillRect, const Radius.circular(5.5));
+      canvas.drawRRect(pillRRect, Paint()..color = badgeFill);
+      canvas.drawRRect(
+        pillRRect,
+        Paint()
+          ..color = Colors.white.withValues(alpha: 0.65)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.1,
+      );
+      _paintText(
+        canvas,
+        text: label,
+        center: badgeCenter,
+        maxWidth: 68,
+        maxLines: 1,
+        style: const TextStyle(
+          color: Colors.white,
+          fontSize: 9.5,
+          fontWeight: FontWeight.w900,
+          letterSpacing: 0.5,
+        ),
       );
     }
   }

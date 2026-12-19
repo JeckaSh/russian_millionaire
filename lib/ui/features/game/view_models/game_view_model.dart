@@ -120,6 +120,27 @@ class GameViewModel extends ChangeNotifier {
   ConsoleBannerEvent? _latestBanner;
   ConsoleBannerEvent? get latestBanner => _latestBanner;
   int _bannerSeq = 0;
+
+  CameraFocusEvent? _latestCameraFocus;
+  CameraFocusEvent? get latestCameraFocus => _latestCameraFocus;
+  int _cameraFocusSeq = 0;
+
+  bool _investorHeatmapActive = false;
+  bool get investorHeatmapActive => _investorHeatmapActive;
+
+  bool _passDeviceHandoffEnabled = false;
+  bool get passDeviceHandoffEnabled => _passDeviceHandoffEnabled;
+
+  bool _awaitingTurnHandoff = false;
+  bool get awaitingTurnHandoff =>
+      _awaitingTurnHandoff &&
+      !_isMultiplayer &&
+      _phase == TurnPhase.waitingForRoll &&
+      currentPlayer != null &&
+      !currentPlayer!.isBot &&
+      !currentPlayer!.isBankrupt;
+  String? _lastHumanTouchPlayerId;
+
   final Map<String, int> _lastBotTradeTurnByPlayer = <String, int>{};
 
   int get usedCityBranches => _properties.values
@@ -261,7 +282,7 @@ class GameViewModel extends ChangeNotifier {
   }
 
   bool get canInitiateTrade {
-    if (!canControlCurrentTurn) return false;
+    if (!canControlCurrentTurn || awaitingTurnHandoff) return false;
     if (_phase != TurnPhase.waitingForRoll &&
         _phase != TurnPhase.readyToEndTurn) {
       return false;
@@ -341,6 +362,133 @@ class GameViewModel extends ChangeNotifier {
     _safeNotify();
   }
 
+  void toggleInvestorHeatmap() {
+    _investorHeatmapActive = !_investorHeatmapActive;
+    _safeNotify();
+  }
+
+  void confirmTurnHandoff() {
+    if (!_awaitingTurnHandoff) return;
+    _awaitingTurnHandoff = false;
+    final actor = currentPlayer;
+    if (actor != null && !actor.isBot) {
+      _lastHumanTouchPlayerId = actor.id;
+    }
+    _safeNotify();
+  }
+
+  void _maybeArmTurnHandoff(Player? nextPlayer) {
+    _awaitingTurnHandoff = false;
+    if (_isMultiplayer || !_passDeviceHandoffEnabled || nextPlayer == null) {
+      return;
+    }
+    if (nextPlayer.isBot || nextPlayer.isBankrupt) return;
+    final activeHumans =
+        _players.where((p) => !p.isBot && !p.isBankrupt).length;
+    if (activeHumans < 2) return;
+    if (_lastHumanTouchPlayerId != null &&
+        _lastHumanTouchPlayerId != nextPlayer.id) {
+      _awaitingTurnHandoff = true;
+    }
+  }
+
+  /// Perspective player used as `"вы"` when rendering the Investor Heatmap (`2.11`).
+  Player? get heatmapPerspectivePlayer {
+    if (_players.isEmpty) return null;
+    if (_isMultiplayer) {
+      if (!_isSpectator && localPlayer != null) {
+        return localPlayer;
+      }
+      return currentPlayer;
+    }
+    final activeHumans =
+        _players.where((p) => !p.isBot && !p.isBankrupt).toList();
+    if (activeHumans.length == 1) {
+      return activeHumans.first;
+    }
+    final active = currentPlayer;
+    if (active != null && !active.isBot && !active.isBankrupt) {
+      return active;
+    }
+    return activeHumans.isNotEmpty ? activeHumans.first : active;
+  }
+
+  /// Semantic classification of a board tile for the Investor Heatmap layer (`2.11`):
+  /// - [InvestorTileHeat.highDangerEnemy]: dangerous opponent tile with high rent;
+  /// - [InvestorTileHeat.yourAsset]: viewer's active (unmortgaged) revenue asset;
+  /// - [InvestorTileHeat.monopolyKey]: missing tile someone needs (`N - 1` owned) to complete a monopoly.
+  InvestorTileHeat? classifyTileForInvestorHeatmap(int tileIndex) {
+    if (tileIndex < 0 || tileIndex >= tiles.length) return null;
+    final tile = tiles[tileIndex];
+    if (!tile.isPurchasable) return null;
+
+    final prop = propertyStateOf(tileIndex);
+    final ownerId = prop.ownerId;
+    final owner = playerById(ownerId);
+    final viewer = heatmapPerspectivePlayer;
+    final viewerId = viewer?.id;
+
+    // 1. Bright red: dangerous enemy property with high active rent
+    if (ownerId != null &&
+        ownerId != viewerId &&
+        owner != null &&
+        !owner.isBankrupt &&
+        !prop.isMortgaged) {
+      final estRent = calculateRent(tileIndex, diceRoll: 7);
+      final ownsFullUnmortgagedGroup = tile.group != null &&
+          ownsFullDistrict(ownerId, tile.group!) &&
+          districtHasNoMortgages(tile.group!);
+      final isMajorCashThreat = viewer != null &&
+          viewer.cash > 0 &&
+          estRent >= max(100, (viewer.cash * 0.35).round());
+      if (estRent >= 150 ||
+          prop.level >= 3 ||
+          (ownsFullUnmortgagedGroup && estRent >= 100) ||
+          isMajorCashThreat) {
+        return InvestorTileHeat.highDangerEnemy;
+      }
+    }
+
+    // 2. Emerald: your own active revenue-generating asset
+    if (viewerId != null && ownerId == viewerId && !prop.isMortgaged) {
+      return InvestorTileHeat.yourAsset;
+    }
+
+    // 3. Gold: missing piece that any active player needs (owns N - 1 of N) for a monopoly
+    if (tile.group != null) {
+      final groupTiles = _boardRepository.tilesInGroup(tile.group!);
+      final neededCount = groupTiles.length - 1;
+      if (neededCount >= 1) {
+        for (final p in _players) {
+          if (p.isBankrupt || ownerId == p.id) continue;
+          final ownedInGroup = groupTiles
+              .where((t) => propertyStateOf(t.index).ownerId == p.id)
+              .length;
+          if (ownedInGroup == neededCount) {
+            return InvestorTileHeat.monopolyKey;
+          }
+        }
+      }
+    } else if (tile.type == TileType.transport) {
+      final transportTiles =
+          tiles.where((t) => t.type == TileType.transport).toList();
+      final neededTransports = transportTiles.length - 1;
+      if (neededTransports >= 1) {
+        for (final p in _players) {
+          if (p.isBankrupt || ownerId == p.id) continue;
+          final ownedTransports = transportTiles
+              .where((t) => propertyStateOf(t.index).ownerId == p.id)
+              .length;
+          if (ownedTransports == neededTransports) {
+            return InvestorTileHeat.monopolyKey;
+          }
+        }
+      }
+    }
+
+    return null;
+  }
+
   void selectTile(int? tileIndex) {
     _selectedTileIndex = tileIndex;
     _safeNotify();
@@ -399,9 +547,14 @@ class GameViewModel extends ChangeNotifier {
   Future<void> startNewGame(
     List<PlayerConfig> configs, {
     bool? determineOrderByDice,
+    bool passDeviceHandoff = false,
   }) async {
     _clearMultiplayerBindings();
     _sessionGeneration++;
+    _passDeviceHandoffEnabled =
+        passDeviceHandoff && configs.where((c) => !c.isBot).length >= 2;
+    _awaitingTurnHandoff = false;
+    _lastHumanTouchPlayerId = null;
     _players = <Player>[
       for (var i = 0; i < configs.length; i++)
         Player(
@@ -447,6 +600,8 @@ class GameViewModel extends ChangeNotifier {
     _rollOffState = null;
     _latestBanner = null;
     _bannerSeq = 0;
+    _latestCameraFocus = null;
+    _cameraFocusSeq = 0;
     _lastBotTradeTurnByPlayer.clear();
     _pendingCreditorId = null;
     _pendingRentTileIndex = null;
@@ -473,6 +628,9 @@ class GameViewModel extends ChangeNotifier {
       tileIndex: 0,
     );
     _phase = TurnPhase.waitingForRoll;
+    if (!_players.first.isBot) {
+      _lastHumanTouchPlayerId = _players.first.id;
+    }
 
     await _persistState();
     _safeNotify();
@@ -528,10 +686,19 @@ class GameViewModel extends ChangeNotifier {
       _advanceTurnAfterMortgageTransfers = false;
       _rollOffState = null;
       _latestBanner = null;
+      _latestCameraFocus = null;
       _pendingCreditorId = null;
       _pendingRentTileIndex = null;
       _winner = null;
       _selectedTileIndex = currentPlayer?.position ?? 0;
+      _passDeviceHandoffEnabled =
+          ((data['passDeviceHandoffEnabled'] as bool?) ?? false) &&
+              _players.where((p) => !p.isBot && !p.isBankrupt).length >= 2;
+      _awaitingTurnHandoff = false;
+      _lastHumanTouchPlayerId =
+          (currentPlayer != null && !currentPlayer!.isBot)
+              ? currentPlayer!.id
+              : null;
 
       _netWorthHistory.clear();
       final rawHistory = data['netWorthHistory'] as List<dynamic>?;
@@ -615,6 +782,9 @@ class GameViewModel extends ChangeNotifier {
     _advanceTurnAfterMortgageTransfers = false;
     _rollOffState = null;
     _latestBanner = null;
+    _latestCameraFocus = null;
+    _awaitingTurnHandoff = false;
+    _lastHumanTouchPlayerId = null;
     _hasSavedSession = await _storageService.hasSavedGame();
     _safeNotify();
   }
@@ -701,6 +871,11 @@ class GameViewModel extends ChangeNotifier {
     _rollOffState = null;
     _latestBanner = null;
     _bannerSeq = 0;
+    _latestCameraFocus = null;
+    _cameraFocusSeq = 0;
+    _passDeviceHandoffEnabled = false;
+    _awaitingTurnHandoff = false;
+    _lastHumanTouchPlayerId = null;
     _lastBotTradeTurnByPlayer.clear();
     _pendingCreditorId = null;
     _pendingRentTileIndex = null;
@@ -779,6 +954,9 @@ class GameViewModel extends ChangeNotifier {
     }
     final roller = activeRollOffPlayer;
     if (roller == null) return;
+    if (!roller.isBot) {
+      _lastHumanTouchPlayerId = roller.id;
+    }
 
     final gen = _sessionGeneration;
     final rollerIdx = _players.indexWhere((p) => p.id == roller.id);
@@ -972,6 +1150,12 @@ class GameViewModel extends ChangeNotifier {
     _rollOffState = null;
     _currentPlayerIndex = 0;
     _phase = TurnPhase.waitingForRoll;
+    _maybeArmTurnHandoff(currentPlayer);
+    if (!_awaitingTurnHandoff &&
+        currentPlayer != null &&
+        !currentPlayer!.isBot) {
+      _lastHumanTouchPlayerId = currentPlayer!.id;
+    }
     _netWorthHistory.clear();
     _captureNetWorthRoundPoint(1);
     await _persistState();
@@ -1183,6 +1367,7 @@ class GameViewModel extends ChangeNotifier {
       'rollOff': _rollOffState?.toJson(),
       'phaseBeforeTrade': _phaseBeforeTrade.index,
       'banner': _latestBanner?.toJson(),
+      'cameraFocus': _latestCameraFocus?.toJson(),
       'pendingCreditorId': _pendingCreditorId,
       'winnerId': _winner?.id,
       'turnNumber': _turnNumber,
@@ -1317,6 +1502,15 @@ class GameViewModel extends ChangeNotifier {
       final parsedBanner = ConsoleBannerEvent.fromJson(rawBanner);
       if (_latestBanner == null || parsedBanner.seq != _latestBanner!.seq) {
         _latestBanner = parsedBanner;
+      }
+    }
+
+    final rawCameraFocus = snapshot['cameraFocus'] as Map<String, dynamic>?;
+    if (rawCameraFocus != null) {
+      final parsedFocus = CameraFocusEvent.fromJson(rawCameraFocus);
+      if (_latestCameraFocus == null ||
+          parsedFocus.seq != _latestCameraFocus!.seq) {
+        _latestCameraFocus = parsedFocus;
       }
     }
 
@@ -1807,6 +2001,12 @@ class GameViewModel extends ChangeNotifier {
 
     final newRent = calculateRent(tileIndex);
     final label = nextLevel == 5 ? 'Бизнес-центр ★' : 'филиал №$nextLevel';
+    if (nextLevel == 5) {
+      _emitCameraFocus(
+        tileIndex: tileIndex,
+        reason: 'business_center',
+      );
+    }
     _recordEvent(
       actor: updatedActor,
       category: ChronicleCategory.building,
@@ -1943,6 +2143,7 @@ class GameViewModel extends ChangeNotifier {
     }
     final actor = currentPlayer;
     if (actor == null ||
+        awaitingTurnHandoff ||
         !actor.inJail ||
         _phase != TurnPhase.waitingForRoll ||
         actor.cash < 50) {
@@ -1980,6 +2181,7 @@ class GameViewModel extends ChangeNotifier {
     }
     final actor = currentPlayer;
     if (actor == null ||
+        awaitingTurnHandoff ||
         !actor.inJail ||
         _phase != TurnPhase.waitingForRoll ||
         actor.jailFreeCards <= 0) {
@@ -2012,7 +2214,14 @@ class GameViewModel extends ChangeNotifier {
       return;
     }
     final actor = currentPlayer;
-    if (actor == null || _phase != TurnPhase.waitingForRoll) return;
+    if (actor == null ||
+        awaitingTurnHandoff ||
+        _phase != TurnPhase.waitingForRoll) {
+      return;
+    }
+    if (!actor.isBot) {
+      _lastHumanTouchPlayerId = actor.id;
+    }
     final gen = _sessionGeneration;
 
     _phase = TurnPhase.rolling;
@@ -2388,6 +2597,12 @@ class GameViewModel extends ChangeNotifier {
           final reason = describeRentCalculation(tile.index);
           final owner = playerById(prop.ownerId);
           final afterCash = actor.cash - rent;
+          if (rent >= 300) {
+            _emitCameraFocus(
+              tileIndex: tile.index,
+              reason: 'high_rent',
+            );
+          }
           _recordEvent(
             actor: actor,
             category: ChronicleCategory.rent,
@@ -2871,6 +3086,10 @@ class GameViewModel extends ChangeNotifier {
     final completedMonopoly =
         tile.group != null && ownsFullDistrict(updatedWinner.id, tile.group!);
     final currentRent = calculateRent(tile.index);
+    _emitCameraFocus(
+      tileIndex: tile.index,
+      reason: 'auction_win',
+    );
 
     if (completedMonopoly) {
       _emitBanner(
@@ -3583,6 +3802,22 @@ class GameViewModel extends ChangeNotifier {
     );
   }
 
+  void _emitCameraFocus({
+    required int tileIndex,
+    required String reason,
+    double zoom = 1.85,
+    double holdSeconds = 1.0,
+  }) {
+    _cameraFocusSeq++;
+    _latestCameraFocus = CameraFocusEvent(
+      seq: _cameraFocusSeq,
+      tileIndex: tileIndex,
+      reason: reason,
+      zoom: zoom,
+      holdSeconds: holdSeconds,
+    );
+  }
+
   void _applyCharge(
     Player debtor,
     int amount, {
@@ -4156,6 +4391,11 @@ class GameViewModel extends ChangeNotifier {
       return;
     }
 
+    final outgoing = currentPlayer;
+    if (outgoing != null && !outgoing.isBot) {
+      _lastHumanTouchPlayerId = outgoing.id;
+    }
+
     var nextIndex = _currentPlayerIndex;
     var advancedRound = false;
     for (var i = 0; i < _players.length; i++) {
@@ -4185,6 +4425,7 @@ class GameViewModel extends ChangeNotifier {
     _pendingRentTileIndex = null;
     _phase = TurnPhase.waitingForRoll;
     _selectedTileIndex = currentPlayer?.position ?? 0;
+    _maybeArmTurnHandoff(currentPlayer);
 
     _persistState();
     _safeNotify();
@@ -4476,6 +4717,7 @@ class GameViewModel extends ChangeNotifier {
       'die2': _die2,
       'turnNumber': _turnNumber,
       'phase': _phase.index,
+      'passDeviceHandoffEnabled': _passDeviceHandoffEnabled,
       'chronicle': _chronicle.take(35).map((e) => e.toJson()).toList(),
       'netWorthHistory': _netWorthHistory.map((p) => p.toJson()).toList(),
       'rentEarnedByTile': <String, int>{

@@ -79,6 +79,7 @@ class _SetupLobbyViewState extends State<SetupLobbyView> {
   // Pass-and-play ("На одном устройстве") state: 2..6 arbitrary human/bot slots
   final List<_EditableParticipantSlot> _deviceSlots =
       <_EditableParticipantSlot>[];
+  bool _passDeviceHandoffEnabled = true;
 
   @override
   void initState() {
@@ -258,7 +259,11 @@ class _SetupLobbyViewState extends State<SetupLobbyView> {
       );
     }
 
-    widget.viewModel.startNewGame(configs);
+    widget.viewModel.startNewGame(
+      configs,
+      passDeviceHandoff:
+          _format == LocalGameFormat.sameDevice && _passDeviceHandoffEnabled,
+    );
   }
 
   @override
@@ -624,6 +629,77 @@ class _SetupLobbyViewState extends State<SetupLobbyView> {
             ),
           ],
         ),
+        if (humansCount >= 2) ...<Widget>[
+          const SizedBox(height: 10),
+          Material(
+            color: Colors.transparent,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(14),
+              onTap: () => setState(
+                () => _passDeviceHandoffEnabled = !_passDeviceHandoffEnabled,
+              ),
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                decoration: BoxDecoration(
+                  color: _passDeviceHandoffEnabled
+                      ? AppTheme.emerald.withValues(alpha: 0.14)
+                      : AppTheme.surfaceElevated,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: _passDeviceHandoffEnabled
+                        ? AppTheme.emeraldLight.withValues(alpha: 0.6)
+                        : Colors.white12,
+                  ),
+                ),
+                child: Row(
+                  children: <Widget>[
+                    Icon(
+                      Icons.swap_horiz_rounded,
+                      size: 20,
+                      color: _passDeviceHandoffEnabled
+                          ? AppTheme.emeraldLight
+                          : AppTheme.mutedText,
+                    ),
+                    const SizedBox(width: 10),
+                    const Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text(
+                            'Экран передачи хода между игроками',
+                            style: TextStyle(
+                              fontSize: 12.8,
+                              fontWeight: FontWeight.w800,
+                              color: AppTheme.ivory,
+                            ),
+                          ),
+                          SizedBox(height: 1),
+                          Text(
+                            'Защита от случайного броска кубиков за соседа по столу',
+                            style: TextStyle(
+                              fontSize: 11.2,
+                              color: AppTheme.mutedText,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Switch.adaptive(
+                      value: _passDeviceHandoffEnabled,
+                      activeThumbColor: AppTheme.emeraldLight,
+                      activeTrackColor:
+                          AppTheme.emerald.withValues(alpha: 0.45),
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      onChanged: (val) =>
+                          setState(() => _passDeviceHandoffEnabled = val),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
       ],
     );
   }

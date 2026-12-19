@@ -1,0 +1,432 @@
+import 'package:flame/components.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:white_city_monopoly/data/services/settings_service.dart';
+import 'package:white_city_monopoly/domain/models/player.dart';
+import 'package:white_city_monopoly/domain/models/trade_and_auction_models.dart';
+import 'package:white_city_monopoly/main.dart';
+import 'package:white_city_monopoly/ui/features/game/flame/bely_monopoly_game.dart';
+import 'package:white_city_monopoly/ui/features/game/view_models/game_view_model.dart';
+
+void main() {
+  setUp(() {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+  });
+
+  group('IDEAS.md 2.7, 2.9, 2.11 — Turn Handoff, Cinematic Camera & Heatmap', () {
+    test(
+        '2.7 pass-and-play turn handoff blocks accidental rolls between real players and skips AI bots',
+        () async {
+      final vm = GameViewModel(
+        enableAnimations: false,
+        enableTurnOrderRollOff: false,
+      );
+      addTearDown(vm.dispose);
+
+      await vm.startNewGame(
+        const <PlayerConfig>[
+          PlayerConfig(
+            name: 'Алексей',
+            isBot: false,
+            colorValue: 0xFFE53935,
+            token: TokenKind.car,
+          ),
+          PlayerConfig(
+            name: 'ИИ Девелопер',
+            isBot: true,
+            colorValue: 0xFF1E88E5,
+            token: TokenKind.boat,
+          ),
+          PlayerConfig(
+            name: 'Мария',
+            isBot: false,
+            colorValue: 0xFF43A047,
+            token: TokenKind.plane,
+          ),
+        ],
+        passDeviceHandoff: true,
+      );
+
+      expect(vm.passDeviceHandoffEnabled, isTrue);
+      // Very first human player starts ready with device in hand
+      expect(vm.currentPlayer?.name, equals('Алексей'));
+      expect(vm.awaitingTurnHandoff, isFalse);
+
+      // Алексей lands on Free Parking (no buy prompt -> readyToEndTurn)
+      // Move 1+2 = 3 -> Торопецкая (buy or skip); let's roll 5+5? Doubles give extra roll.
+      // Let's roll 1+3 = 4 (Налог 200 млн -> readyToEndTurn!)
+      await vm.rollDiceAndMove(forcedDie1: 1, forcedDie2: 3);
+      expect(vm.phase, equals(TurnPhase.readyToEndTurn));
+
+      // Алексей finishes turn -> Bot plays automatically -> Turn reaches Мария!
+      vm.endTurn();
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+
+      expect(vm.currentPlayer?.name, equals('Мария'));
+      expect(vm.phase, equals(TurnPhase.waitingForRoll));
+      expect(vm.awaitingTurnHandoff, isTrue);
+
+      // Accidental roll attempt before confirming handoff is blocked!
+      final posBefore = vm.currentPlayer!.position;
+      await vm.rollDiceAndMove(forcedDie1: 2, forcedDie2: 3);
+      expect(vm.currentPlayer!.position, equals(posBefore));
+      expect(vm.phase, equals(TurnPhase.waitingForRoll));
+
+      // Confirm handoff -> Мария can now roll normally!
+      vm.confirmTurnHandoff();
+      expect(vm.awaitingTurnHandoff, isFalse);
+
+      await vm.rollDiceAndMove(forcedDie1: 1, forcedDie2: 3);
+      expect(vm.currentPlayer!.position, equals(4));
+      expect(vm.phase, equals(TurnPhase.readyToEndTurn));
+    });
+
+    test(
+        '2.9 cinematic camera emits focus events on Business Center ★, rent >= 300 млн, and auction win, and animates zoom for ~1s',
+        () async {
+      final settings = SettingsService();
+      await settings.initialize();
+      expect(settings.cinematicCameraEnabled, isTrue);
+
+      final vm = GameViewModel(
+        enableAnimations: false,
+        enableTurnOrderRollOff: false,
+      );
+      addTearDown(vm.dispose);
+
+      await vm.startNewGame(
+        const <PlayerConfig>[
+          PlayerConfig(
+            name: 'Игрок 1',
+            isBot: false,
+            colorValue: 0xFFE53935,
+            token: TokenKind.car,
+          ),
+          PlayerConfig(
+            name: 'Игрок 2',
+            isBot: false,
+            colorValue: 0xFF1E88E5,
+            token: TokenKind.boat,
+          ),
+        ],
+      );
+
+      final game = BelyMonopolyGame(
+        viewModel: vm,
+        settingsService: settings,
+        onInspectTile: (_) {},
+      );
+      game.onGameResize(Vector2(600, 600));
+      await game.onLoad();
+      game.onMount();
+
+      expect(game.currentZoomMultiplier, closeTo(1.0, 0.01));
+      expect(game.isCinematicFocusActive, isFalse);
+
+      // 1) Auction win triggers camera focus
+      await vm.rollDiceAndMove(forcedDie1: 1, forcedDie2: 2); // Tile 3 (ул. Торопецкая)
+      expect(vm.phase, equals(TurnPhase.awaitingBuyDecision));
+      vm.skipBuyingProperty();
+      expect(vm.phase, equals(TurnPhase.auction));
+      vm.placeAuctionBid(increment: 20); // Игрок 1 bids 20
+      vm.passAuction(); // Игрок 2 passes -> Игрок 1 wins auction!
+
+      expect(vm.latestCameraFocus, isNotNull);
+      expect(vm.latestCameraFocus!.reason, equals('auction_win'));
+      expect(vm.latestCameraFocus!.tileIndex, equals(3));
+      expect(game.isCinematicFocusActive, isTrue);
+
+      // Advance through zoom-in (0.4s) -> zoomed in around ~1.85x
+      game.update(0.40);
+      expect(game.currentZoomMultiplier, greaterThan(1.7));
+
+      // Hold for 1.0s + return (0.5s) -> smoothly back to 1.0x overview
+      game.update(1.05);
+      game.update(0.50);
+      expect(game.isCinematicFocusActive, isFalse);
+      expect(game.currentZoomMultiplier, closeTo(1.0, 0.01));
+
+      // 2) Upgrading Dark Blue (37, 39) to Business Center ★ (level 5) triggers camera focus
+      // Give Игрок 1 plenty of cash and ownership of tiles 37 & 39 via roundtrip state
+      // Let's buy tile 1 too so Игрок 1 owns full Brown (1, 3) and builds up to Business Center ★!
+      vm.endTurn(); // Игрок 2's turn
+      await vm.rollDiceAndMove(forcedDie1: 1, forcedDie2: 3); // Tile 4 (Tax)
+      vm.endTurn(); // Back to Игрок 1 (at tile 3)
+
+      // Move Игрок 1 around or trade: even simpler, let Игрок 2 buy tile 1 and trade it to Игрок 1
+      vm.proposeTrade(
+        const TradeOffer(
+          proposerId: 'p_0',
+          recipientId: 'p_1',
+          offeredTileIndices: <int>[3],
+          requestedCash: 10,
+        ),
+      );
+      vm.cancelActiveTrade();
+
+      // Walk Игрок 1 around to tile 1 (from tile 3: 38 steps = 12 + 12 + 10 + 4)
+      // Avoid doubles by rolling uneven dice: 5+6=11 (14), 5+6=11 (25), 5+6=11 (36), 2+3=5 (1)!
+      await vm.rollDiceAndMove(forcedDie1: 5, forcedDie2: 6); // 14
+      if (vm.phase == TurnPhase.awaitingBuyDecision) {
+        vm.buyCurrentProperty();
+      }
+      vm.endTurn();
+      await vm.rollDiceAndMove(forcedDie1: 1, forcedDie2: 3); // p_1 -> 8
+      if (vm.phase == TurnPhase.awaitingBuyDecision) {
+        vm.buyCurrentProperty();
+      }
+      vm.endTurn();
+
+      await vm.rollDiceAndMove(forcedDie1: 5, forcedDie2: 6); // p_0 -> 25
+      if (vm.phase == TurnPhase.awaitingBuyDecision) {
+        vm.buyCurrentProperty();
+      }
+      vm.endTurn();
+      await vm.rollDiceAndMove(forcedDie1: 1, forcedDie2: 3); // p_1 -> 12
+      if (vm.phase == TurnPhase.awaitingBuyDecision) {
+        vm.buyCurrentProperty();
+      }
+      vm.endTurn();
+
+      await vm.rollDiceAndMove(forcedDie1: 5, forcedDie2: 6); // p_0 -> 36 (Chance)
+      if (vm.phase == TurnPhase.showingEventCard) {
+        await vm.resolveActiveEventCard();
+      }
+      if (vm.phase == TurnPhase.awaitingBuyDecision) {
+        vm.buyCurrentProperty();
+      }
+      if (vm.phase == TurnPhase.readyToEndTurn) {
+        vm.endTurn();
+      }
+
+      // Let's test Business Center ★ & High Rent (>= 300 млн) deterministically via saved game state!
+      final vmDeterministic = GameViewModel(
+        enableAnimations: false,
+        enableTurnOrderRollOff: false,
+      );
+      addTearDown(vmDeterministic.dispose);
+
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        'bely_monopoly_saved_game_v1': '''
+{
+  "players": [
+    {"id":"p_0","name":"Магнат","isBot":false,"colorValue":4293212469,"token":0,"cash":3000,"position":35,"inJail":false,"jailTurns":0,"jailFreeCards":0,"isBankrupt":false},
+    {"id":"p_1","name":"Гость","isBot":false,"colorValue":4280191205,"token":2,"cash":2000,"position":35,"inJail":false,"jailTurns":0,"jailFreeCards":0,"isBankrupt":false}
+  ],
+  "properties": [
+    {"tileIndex":37,"ownerId":"p_0","level":4,"isMortgaged":false},
+    {"tileIndex":39,"ownerId":"p_0","level":4,"isMortgaged":false}
+  ],
+  "currentPlayerIndex": 0,
+  "die1": 2,
+  "die2": 3,
+  "turnNumber": 4,
+  "phase": 1
+}
+''',
+      });
+      final resumed = await vmDeterministic.resumeSavedGame();
+      expect(resumed, isTrue);
+
+      final game2 = BelyMonopolyGame(
+        viewModel: vmDeterministic,
+        settingsService: settings,
+        onInspectTile: (_) {},
+      );
+      game2.onGameResize(Vector2(600, 600));
+      await game2.onLoad();
+      game2.onMount();
+
+      // Upgrade tile 39 from 4 branches to Business Center ★ (level 5)
+      final builtBc = vmDeterministic.buildStructure(39);
+      expect(builtBc, isTrue);
+      expect(vmDeterministic.latestCameraFocus?.reason, equals('business_center'));
+      expect(vmDeterministic.latestCameraFocus?.tileIndex, equals(39));
+      expect(game2.isCinematicFocusActive, isTrue);
+
+      // Finish animation
+      game2.update(0.40);
+      game2.update(1.05);
+      game2.update(0.50);
+      expect(game2.isCinematicFocusActive, isFalse);
+
+      // Now pass turn to Гость (at position 35) and land on tile 39 (1+3 = 4 -> rent 2000 млн >= 300 млн!)
+      await vmDeterministic.rollDiceAndMove(forcedDie1: 2, forcedDie2: 3); // p_0 -> 0 (Start)
+      vmDeterministic.endTurn();
+      expect(vmDeterministic.currentPlayer?.id, equals('p_1'));
+
+      await vmDeterministic.rollDiceAndMove(forcedDie1: 1, forcedDie2: 3); // p_1: 35 + 4 = 39!
+      expect(vmDeterministic.latestCameraFocus?.reason, equals('high_rent'));
+      expect(vmDeterministic.latestCameraFocus?.tileIndex, equals(39));
+      expect(game2.isCinematicFocusActive, isTrue);
+
+      // Disabling cinematic camera in settings immediately cancels zoom and ignores future events
+      await settings.setCinematicCameraEnabled(false);
+      game2.update(0.10);
+      expect(game2.isCinematicFocusActive, isFalse);
+      expect(game2.currentZoomMultiplier, closeTo(1.0, 0.01));
+    });
+
+    test(
+        '2.11 Investor Heatmap classifies dangerous enemy rent, missing monopoly keys, and your active assets',
+        () async {
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        'bely_monopoly_saved_game_v1': '''
+{
+  "players": [
+    {"id":"p_0","name":"Вы","isBot":false,"colorValue":4293212469,"token":0,"cash":1500,"position":0,"inJail":false,"jailTurns":0,"jailFreeCards":0,"isBankrupt":false},
+    {"id":"p_1","name":"Соперник","isBot":true,"colorValue":4280191205,"token":2,"cash":1500,"position":10,"inJail":false,"jailTurns":0,"jailFreeCards":0,"isBankrupt":false}
+  ],
+  "properties": [
+    {"tileIndex":6,"ownerId":"p_0","level":0,"isMortgaged":false},
+    {"tileIndex":8,"ownerId":"p_0","level":0,"isMortgaged":false},
+    {"tileIndex":12,"ownerId":"p_0","level":0,"isMortgaged":true},
+    {"tileIndex":16,"ownerId":"p_1","level":0,"isMortgaged":false},
+    {"tileIndex":18,"ownerId":"p_1","level":0,"isMortgaged":false},
+    {"tileIndex":37,"ownerId":"p_1","level":4,"isMortgaged":false},
+    {"tileIndex":39,"ownerId":"p_1","level":5,"isMortgaged":false}
+  ],
+  "currentPlayerIndex": 0,
+  "die1": 1,
+  "die2": 2,
+  "turnNumber": 3,
+  "phase": 1
+}
+''',
+      });
+
+      final vm = GameViewModel(
+        enableAnimations: false,
+        enableTurnOrderRollOff: false,
+      );
+      addTearDown(vm.dispose);
+
+      await vm.resumeSavedGame();
+
+      expect(vm.investorHeatmapActive, isFalse);
+      vm.toggleInvestorHeatmap();
+      expect(vm.investorHeatmapActive, isTrue);
+
+      // Emerald: player's active revenue-producing assets (tiles 6 & 8), but NOT mortgaged tile 12
+      expect(
+        vm.classifyTileForInvestorHeatmap(6),
+        equals(InvestorTileHeat.yourAsset),
+      );
+      expect(
+        vm.classifyTileForInvestorHeatmap(8),
+        equals(InvestorTileHeat.yourAsset),
+      );
+      expect(vm.classifyTileForInvestorHeatmap(12), isNull);
+
+      // Gold: tile 9 completes player's Light-Blue monopoly (owns 6 & 8);
+      // tile 19 completes opponent's Orange monopoly (opponent owns 16 & 18)!
+      expect(
+        vm.classifyTileForInvestorHeatmap(9),
+        equals(InvestorTileHeat.monopolyKey),
+      );
+      expect(
+        vm.classifyTileForInvestorHeatmap(19),
+        equals(InvestorTileHeat.monopolyKey),
+      );
+
+      // Bright Red: opponent's developed Dark-Blue streets (37 & 39) with high rent!
+      expect(
+        vm.classifyTileForInvestorHeatmap(37),
+        equals(InvestorTileHeat.highDangerEnemy),
+      );
+      expect(
+        vm.classifyTileForInvestorHeatmap(39),
+        equals(InvestorTileHeat.highDangerEnemy),
+      );
+    });
+
+    testWidgets(
+        'UI renders Settings cinematic camera switch, Same-Device handoff banner, and Investor Heatmap legend',
+        (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final settings = SettingsService();
+      await settings.initialize();
+      final vm = GameViewModel(
+        enableAnimations: false,
+        enableTurnOrderRollOff: false,
+      );
+      addTearDown(vm.dispose);
+
+      await tester.pumpWidget(
+        BelyMonopolyApp(
+          viewModel: vm,
+          settingsService: settings,
+        ),
+      );
+      await tester.pump();
+
+      // 1. Verify Settings screen shows Cinematic Camera toggle and Back button fits on 390x844
+      await tester.tap(find.text('Настройки'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Кинематографичная камера'), findsOneWidget);
+      expect(settings.cinematicCameraEnabled, isTrue);
+
+      await tester.tap(find.byType(Switch));
+      await tester.pumpAndSettle();
+      expect(settings.cinematicCameraEnabled, isFalse);
+
+      await tester.tap(find.text('Вернуться в главное меню'));
+      await tester.pumpAndSettle();
+
+      // 2. Open Same-Device setup, verify handoff option is enabled, start match!
+      await tester.tap(find.text('Одиночная игра'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('На одном устройстве'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('Экран передачи хода между игроками'),
+        findsOneWidget,
+      );
+
+      final startBtn = find.text('Начать игру в городе Белый');
+      await tester.ensureVisible(startBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(startBtn);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      // 3. Toggle Investor Heatmap button near camera controls and check legend
+      final heatmapBtn = find.byTooltip('Тепловая карта инвестора');
+      expect(heatmapBtn, findsOneWidget);
+      await tester.tap(heatmapBtn);
+      await tester.pump();
+
+      expect(vm.investorHeatmapActive, isTrue);
+      expect(find.text('Опасно'), findsOneWidget);
+      expect(find.text('До монополии'), findsOneWidget);
+      expect(find.text('Ваш доход'), findsOneWidget);
+
+      // 4. Finish Player 1's turn and verify Pass-and-Play Turn Handoff plaque appears for Игрок 2!
+      await vm.rollDiceAndMove(forcedDie1: 1, forcedDie2: 3); // Tax tile -> readyToEndTurn
+      await tester.pump();
+      vm.endTurn();
+      await tester.pump();
+
+      expect(vm.awaitingTurnHandoff, isTrue);
+      expect(
+        find.text('Ход переходит к игроку Игрок 2'),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.text('Готов — начать ход (Игрок 2)'));
+      await tester.pump();
+
+      expect(vm.awaitingTurnHandoff, isFalse);
+      expect(find.text('Бросить кубики (Игрок 2)'), findsOneWidget);
+    });
+  });
+}

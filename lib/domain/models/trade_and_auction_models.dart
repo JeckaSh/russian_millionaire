@@ -294,3 +294,43 @@ class TurnOrderRollOffState {
         'finalOrderIds': finalOrderIds,
       };
 }
+
+class CameraFocusEvent {
+  const CameraFocusEvent({
+    required this.seq,
+    required this.tileIndex,
+    required this.reason,
+    this.zoom = 1.85,
+    this.holdSeconds = 1.0,
+  });
+
+  factory CameraFocusEvent.fromJson(Map<String, dynamic> json) {
+    return CameraFocusEvent(
+      seq: (json['seq'] as int?) ?? 0,
+      tileIndex: (json['tileIndex'] as int?) ?? 0,
+      reason: (json['reason'] as String?) ?? '',
+      zoom: (json['zoom'] as num?)?.toDouble() ?? 1.85,
+      holdSeconds: (json['holdSeconds'] as num?)?.toDouble() ?? 1.0,
+    );
+  }
+
+  final int seq;
+  final int tileIndex;
+  final String reason;
+  final double zoom;
+  final double holdSeconds;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'seq': seq,
+        'tileIndex': tileIndex,
+        'reason': reason,
+        'zoom': zoom,
+        'holdSeconds': holdSeconds,
+      };
+}
+
+enum InvestorTileHeat {
+  highDangerEnemy,
+  monopolyKey,
+  yourAsset,
+}

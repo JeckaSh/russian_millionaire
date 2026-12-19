@@ -52,6 +52,8 @@ class _SettingsViewState extends State<SettingsView> {
     });
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
+        behavior: SnackBarBehavior.floating,
+        margin: const EdgeInsets.fromLTRB(16, 0, 16, 64),
         content: Text(
           'Никнейм «${widget.settingsService.nickname}» сохранён',
         ),
@@ -221,9 +223,9 @@ class _SettingsViewState extends State<SettingsView> {
                             ],
                           ),
                         ),
-                        const SizedBox(height: 10),
+                        const SizedBox(height: 8),
                         GlassPanel(
-                          padding: const EdgeInsets.all(13),
+                          padding: const EdgeInsets.all(12),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: <Widget>[
@@ -232,28 +234,28 @@ class _SettingsViewState extends State<SettingsView> {
                                   Icon(
                                     Icons.token_rounded,
                                     color: AppTheme.goldLight,
-                                    size: 19,
+                                    size: 18,
                                   ),
                                   SizedBox(width: 8),
                                   Expanded(
                                     child: Text(
                                       'Фишка по умолчанию',
                                       style: TextStyle(
-                                        fontSize: 15,
+                                        fontSize: 14.5,
                                         fontWeight: FontWeight.w900,
                                       ),
                                     ),
                                   ),
                                 ],
                               ),
-                              const SizedBox(height: 8),
+                              const SizedBox(height: 7),
                               GridView.count(
                                 crossAxisCount: 3,
                                 shrinkWrap: true,
                                 physics: const NeverScrollableScrollPhysics(),
-                                mainAxisSpacing: 7,
-                                crossAxisSpacing: 7,
-                                childAspectRatio: 2.35,
+                                mainAxisSpacing: 6,
+                                crossAxisSpacing: 6,
+                                childAspectRatio: 2.75,
                                 children: <Widget>[
                                   for (final tk in TokenKind.values)
                                     _TokenChoiceTile(
@@ -264,12 +266,61 @@ class _SettingsViewState extends State<SettingsView> {
                                     ),
                                 ],
                               ),
+                              const Padding(
+                                padding: EdgeInsets.symmetric(vertical: 8),
+                                child: Divider(height: 1, color: Colors.white12),
+                              ),
+                              Row(
+                                children: <Widget>[
+                                  const Icon(
+                                    Icons.videocam_rounded,
+                                    color: AppTheme.goldLight,
+                                    size: 18,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  const Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: <Widget>[
+                                        Text(
+                                          'Кинематографичная камера',
+                                          style: TextStyle(
+                                            fontSize: 13.5,
+                                            fontWeight: FontWeight.w900,
+                                          ),
+                                        ),
+                                        Text(
+                                          'Наезд на Бизнес-центры ★, ренту ≥ 300 млн и торги',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            color: AppTheme.mutedText,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  Switch.adaptive(
+                                    value: widget.settingsService
+                                        .cinematicCameraEnabled,
+                                    activeThumbColor: AppTheme.goldLight,
+                                    activeTrackColor:
+                                        AppTheme.gold.withValues(alpha: 0.42),
+                                    materialTapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                    onChanged: widget.settingsService
+                                        .setCinematicCameraEnabled,
+                                  ),
+                                ],
+                              ),
                             ],
                           ),
                         ),
-                        const SizedBox(height: 10),
+                        const SizedBox(height: 8),
                         GlassPanel(
-                          padding: const EdgeInsets.all(13),
+                          padding: const EdgeInsets.all(12),
                           accentColor: AppTheme.amberLight,
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -345,7 +396,7 @@ class _SettingsViewState extends State<SettingsView> {
                             ],
                           ),
                         ),
-                        const SizedBox(height: 10),
+                        const SizedBox(height: 8),
                         GameActionButton(
                           label: 'Вернуться в главное меню',
                           icon: Icons.arrow_back_rounded,
@@ -383,7 +434,7 @@ class _ProfileStatTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
       decoration: BoxDecoration(
         color: AppTheme.surfaceElevated,
         borderRadius: BorderRadius.circular(13),
