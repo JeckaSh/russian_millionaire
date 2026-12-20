@@ -247,7 +247,7 @@ class _GameScreenState extends State<GameScreen> {
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
-                  'БЕЛЫЙ: МОНОПОЛИЯ • Комната #$code • Круг ${vm.turnNumber}',
+                  'РУССКИЙ МИЛЛИОНЕР • ${vm.selectedBoardPreset.cityTitle} • Комната #$code • Круг ${vm.turnNumber}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
@@ -733,17 +733,17 @@ class _GameScreenState extends State<GameScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
                 const Text(
-                  'БЕЛЫЙ: МОНОПОЛИЯ',
+                  'РУССКИЙ МИЛЛИОНЕР',
                   style: TextStyle(
                     fontWeight: FontWeight.w900,
-                    letterSpacing: 1.0,
+                    letterSpacing: 0.9,
                     fontSize: 15,
                   ),
                 ),
                 Text(
                   widget.viewModel.isMultiplayer
-                      ? 'Комната #${widget.viewModel.roomCode} • Круг ${widget.viewModel.turnNumber}'
-                      : 'Тверская область • Круг ${widget.viewModel.turnNumber}',
+                      ? '${widget.viewModel.selectedBoardPreset.cityTitle} • Комната #${widget.viewModel.roomCode} • Круг ${widget.viewModel.turnNumber}'
+                      : '${widget.viewModel.selectedBoardPreset.cityTitle} • Круг ${widget.viewModel.turnNumber}',
                   style: const TextStyle(
                     color: AppTheme.mutedText,
                     fontSize: 12,

@@ -2,10 +2,12 @@ import 'package:flutter/material.dart';
 
 import '../../../../data/services/pwa_install_service.dart';
 import '../../../../data/services/settings_service.dart';
+import '../../../../domain/models/game_board_map.dart';
 import '../../../../domain/models/player.dart';
 import '../../../core/app_theme.dart';
 import '../../../core/widgets/game_ui_kit.dart';
 import '../view_models/game_view_model.dart';
+import 'board_map_selector.dart';
 import 'pwa_install_sheet.dart';
 import 'rules_guide_sheet.dart';
 
@@ -68,6 +70,7 @@ class _SetupLobbyViewState extends State<SetupLobbyView> {
   ];
 
   LocalGameFormat _format = LocalGameFormat.singlePlayer;
+  GameBoardId _selectedBoardId = GameBoardId.bely;
 
   // Single-player state: 1 human + 1..5 bots
   late final TextEditingController _heroNameController;
@@ -263,6 +266,7 @@ class _SetupLobbyViewState extends State<SetupLobbyView> {
       configs,
       passDeviceHandoff:
           _format == LocalGameFormat.sameDevice && _passDeviceHandoffEnabled,
+      boardId: _selectedBoardId,
     );
   }
 
@@ -414,6 +418,14 @@ class _SetupLobbyViewState extends State<SetupLobbyView> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
+          BoardMapSelector(
+            selectedBoardId: _selectedBoardId,
+            onBoardSelected: (id) => setState(() => _selectedBoardId = id),
+          ),
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 13),
+            child: Divider(height: 1, color: Colors.white12),
+          ),
           const Text(
             'Формат игры',
             style: TextStyle(

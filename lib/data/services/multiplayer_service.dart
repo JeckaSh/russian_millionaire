@@ -3,6 +3,7 @@ import 'dart:math';
 
 import 'package:flutter/widgets.dart';
 
+import '../../domain/models/game_board_map.dart';
 import '../../domain/models/multiplayer_models.dart';
 import '../../domain/models/player.dart';
 import '../../ui/features/game/view_models/game_view_model.dart';
@@ -131,6 +132,10 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
   int _maxPlayers = 4;
   int get maxPlayers => _maxPlayers;
 
+  GameBoardId _boardId = GameBoardId.bely;
+  GameBoardId get boardId => _boardId;
+  GameBoardPreset get boardPreset => GameBoardPreset.byId(_boardId);
+
   List<LobbySlot> _slots = <LobbySlot>[];
   List<LobbySlot> get slots => List<LobbySlot>.unmodifiable(_slots);
 
@@ -256,15 +261,19 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
     required String hostNickname,
     int initialMaxPlayers = 4,
     bool isPublic = false,
+    GameBoardId boardId = GameBoardId.bely,
     String? fixedRoomCodeForTest,
   }) async {
     await leaveRoom(silent: true);
 
+    final effectiveBoard =
+        GameBoardPreset.byId(boardId).isAvailable ? boardId : GameBoardId.bely;
     final code = fixedRoomCodeForTest ?? _generateSixDigitCode();
     _status = MultiplayerStatus.connecting;
     _isHost = true;
     _isSpectator = false;
     _isPublicRoom = isPublic;
+    _boardId = effectiveBoard;
     _roomCode = code;
     _maxPlayers = initialMaxPlayers.clamp(2, maxSupportedPlayers);
     _errorMessage = null;
@@ -719,6 +728,7 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
       localPlayerId: myPlayerId,
       onBroadcastSnapshot: _broadcastGameSnapshot,
       onPlayerInactivityTimeout: _handleInactivityKickOnHost,
+      boardId: _boardId,
     );
 
     final initialSnapshot = vm.exportMultiplayerSnapshot();
@@ -975,6 +985,7 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
 
         _maxPlayers =
             ((msg['maxPlayers'] as int?) ?? 4).clamp(2, maxSupportedPlayers);
+        _boardId = GameBoardId.fromCode(msg['boardId'] as String?);
         _spectatorCount = (msg['spectatorCount'] as int?) ?? _spectatorCount;
         _slots = parsedSlots;
         _status = MultiplayerStatus.inLobby;
@@ -1340,6 +1351,7 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
       <String, dynamic>{
         'type': 'lobby_state',
         'senderPeerId': peerId,
+        'boardId': _boardId.code,
         'maxPlayers': _maxPlayers,
         'spectatorCount': _spectatorPeers.length,
         'sentAtMs': _clock().millisecondsSinceEpoch,
@@ -1408,6 +1420,7 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
       humanPlayers: _slots.where((s) => !s.isBot).length,
       maxPlayers: _maxPlayers,
       updatedAtMs: _clock().millisecondsSinceEpoch,
+      boardId: _boardId,
     );
     dt.send(
       <String, dynamic>{

@@ -5,11 +5,13 @@ import '../../../../data/services/multiplayer_service.dart';
 import '../../../../data/services/room_invite_helper.dart';
 import '../../../../data/services/settings_service.dart';
 import '../../../../data/services/web_platform_bridge.dart';
+import '../../../../domain/models/game_board_map.dart';
 import '../../../../domain/models/multiplayer_models.dart';
 import '../../../../domain/models/player.dart';
 import '../../../core/app_theme.dart';
 import '../../../core/widgets/game_ui_kit.dart';
 import '../../../core/widgets/qr_code_view.dart';
+import 'board_map_selector.dart';
 
 class MultiplayerLobbyView extends StatefulWidget {
   const MultiplayerLobbyView({
@@ -33,6 +35,7 @@ class _MultiplayerLobbyViewState extends State<MultiplayerLobbyView> {
   final TextEditingController _codeController = TextEditingController();
   int _initialMaxPlayers = 4;
   bool _createPublicRoom = false;
+  GameBoardId _selectedBoardId = GameBoardId.bely;
 
   @override
   void initState() {
@@ -63,6 +66,7 @@ class _MultiplayerLobbyViewState extends State<MultiplayerLobbyView> {
       hostNickname: widget.settingsService.nickname,
       initialMaxPlayers: _initialMaxPlayers,
       isPublic: _createPublicRoom,
+      boardId: _selectedBoardId,
     );
     if (code != null &&
         widget.settingsService.preferredToken != TokenKind.car) {
@@ -121,10 +125,11 @@ class _MultiplayerLobbyViewState extends State<MultiplayerLobbyView> {
 
   Future<void> _shareInviteLink(BuildContext context, String code) async {
     final inviteUrl = RoomInviteLinkHelper.buildInviteUrl(code);
+    final boardCity = widget.multiplayerService.boardPreset.cityTitle;
     final shared = await webPlatformBridge.shareInviteLink(
-      title: 'Белый: Монополия — комната $code',
+      title: 'Русский Миллионер — комната $code',
       text:
-          'Присоединяйся к сетевой партии «Белый: Монополия»! Код комнаты: $code',
+          'Присоединяйся к сетевой партии «Русский Миллионер» ($boardCity)! Код комнаты: $code',
       url: inviteUrl,
     );
     if (!shared) {
@@ -484,7 +489,12 @@ class _MultiplayerLobbyViewState extends State<MultiplayerLobbyView> {
                   height: 1.35,
                 ),
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 12),
+              BoardMapSelector(
+                selectedBoardId: _selectedBoardId,
+                onBoardSelected: (id) => setState(() => _selectedBoardId = id),
+              ),
+              const SizedBox(height: 12),
               Row(
                 children: <Widget>[
                   const Text(
@@ -784,7 +794,7 @@ class _MultiplayerLobbyViewState extends State<MultiplayerLobbyView> {
                             ),
                           ),
                           Text(
-                            'Комната #${room.roomCode} • Игроков: ${room.currentPlayers}/${room.maxPlayers}',
+                            'Комната #${room.roomCode} • ${GameBoardPreset.byId(room.boardId).cityTitle} • Игроков: ${room.currentPlayers}/${room.maxPlayers}',
                             style: const TextStyle(
                               fontSize: 11.5,
                               color: AppTheme.mutedText,
@@ -934,6 +944,41 @@ class _MultiplayerLobbyViewState extends State<MultiplayerLobbyView> {
               ),
               const SizedBox(height: 10),
               _buildConnectionStatusBadge(mp),
+              const SizedBox(height: 6),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: AppTheme.gold.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: AppTheme.gold.withValues(alpha: 0.35),
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Icon(
+                      mp.boardPreset.icon,
+                      size: 14,
+                      color: AppTheme.goldLight,
+                    ),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        'Игровое поле: ${mp.boardPreset.cityTitle}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w800,
+                          color: AppTheme.ivory,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
               if (mp.spectatorCount > 0) ...<Widget>[
                 const SizedBox(height: 6),
                 Text(

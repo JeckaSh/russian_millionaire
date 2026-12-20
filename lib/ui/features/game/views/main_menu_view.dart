@@ -232,11 +232,11 @@ class MainMenuView extends StatelessWidget {
                   border: Border.all(color: AppTheme.gold, width: 1.4),
                 ),
                 child: const Text(
-                  '1359',
+                  '★ МЛН',
                   style: TextStyle(
-                    fontSize: 10.5,
+                    fontSize: 10.2,
                     fontWeight: FontWeight.w900,
-                    letterSpacing: 1.2,
+                    letterSpacing: 1.1,
                     color: AppTheme.goldLight,
                   ),
                 ),
@@ -246,18 +246,18 @@ class MainMenuView extends StatelessWidget {
         ),
         const SizedBox(height: 18),
         const Text(
-          'БЕЛЫЙ • МОНОПОЛИЯ',
+          'РУССКИЙ МИЛЛИОНЕР',
           textAlign: TextAlign.center,
           style: TextStyle(
-            fontSize: 26.5,
+            fontSize: 26,
             fontWeight: FontWeight.w900,
-            letterSpacing: 2.0,
+            letterSpacing: 1.8,
             color: AppTheme.ivory,
           ),
         ),
         const SizedBox(height: 5),
         const Text(
-          'Тверская область • Современная бизнес-стратегия города',
+          'Настольная бизнес-стратегия • Города России',
           textAlign: TextAlign.center,
           style: TextStyle(
             color: AppTheme.mutedText,

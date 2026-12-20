@@ -54,7 +54,7 @@ void showRulesGuideSheet(BuildContext context) {
                                   ),
                                 ),
                                 Text(
-                                  'Краткий справочник «Белый: Монополия»',
+                                  'Краткий справочник «Русский Миллионер»',
                                   style: TextStyle(
                                     fontSize: 12.5,
                                     color: AppTheme.mutedText,

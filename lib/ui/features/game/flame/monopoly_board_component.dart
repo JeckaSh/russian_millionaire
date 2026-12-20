@@ -137,14 +137,14 @@ class MonopolyBoardComponent extends PositionComponent {
     );
     _paintText(
       canvas,
-      text: 'МОНОПОЛИЯ • ТВЕРСКАЯ ОБЛАСТЬ',
+      text: 'РУССКИЙ МИЛЛИОНЕР • ТВЕРСКАЯ ОБЛ.',
       center: center + const Offset(0, 56),
       maxWidth: 640,
       style: const TextStyle(
         color: Color(0xFF334155),
-        fontSize: 17.5,
+        fontSize: 16.5,
         fontWeight: FontWeight.w800,
-        letterSpacing: 2.2,
+        letterSpacing: 2.0,
       ),
     );
 

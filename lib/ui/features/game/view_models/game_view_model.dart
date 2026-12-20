@@ -8,6 +8,7 @@ import '../../../../data/services/game_storage_service.dart';
 import '../../../../domain/models/board_tile.dart';
 import '../../../../domain/models/chronicle_entry.dart';
 import '../../../../domain/models/event_card.dart';
+import '../../../../domain/models/game_board_map.dart';
 import '../../../../domain/models/match_analytics_models.dart';
 import '../../../../domain/models/multiplayer_models.dart';
 import '../../../../domain/models/player.dart';
@@ -127,6 +128,11 @@ class GameViewModel extends ChangeNotifier {
 
   bool _investorHeatmapActive = false;
   bool get investorHeatmapActive => _investorHeatmapActive;
+
+  GameBoardId _selectedBoardId = GameBoardId.bely;
+  GameBoardId get selectedBoardId => _selectedBoardId;
+  GameBoardPreset get selectedBoardPreset =>
+      GameBoardPreset.byId(_selectedBoardId);
 
   bool _passDeviceHandoffEnabled = false;
   bool get passDeviceHandoffEnabled => _passDeviceHandoffEnabled;
@@ -548,9 +554,12 @@ class GameViewModel extends ChangeNotifier {
     List<PlayerConfig> configs, {
     bool? determineOrderByDice,
     bool passDeviceHandoff = false,
+    GameBoardId boardId = GameBoardId.bely,
   }) async {
     _clearMultiplayerBindings();
     _sessionGeneration++;
+    _selectedBoardId =
+        GameBoardPreset.byId(boardId).isAvailable ? boardId : GameBoardId.bely;
     _passDeviceHandoffEnabled =
         passDeviceHandoff && configs.where((c) => !c.isBot).length >= 2;
     _awaitingTurnHandoff = false;
@@ -691,6 +700,7 @@ class GameViewModel extends ChangeNotifier {
       _pendingRentTileIndex = null;
       _winner = null;
       _selectedTileIndex = currentPlayer?.position ?? 0;
+      _selectedBoardId = GameBoardId.fromCode(data['boardId'] as String?);
       _passDeviceHandoffEnabled =
           ((data['passDeviceHandoffEnabled'] as bool?) ?? false) &&
               _players.where((p) => !p.isBot && !p.isBankrupt).length >= 2;
@@ -811,9 +821,12 @@ class GameViewModel extends ChangeNotifier {
     required void Function(Map<String, dynamic> snapshot) onBroadcastSnapshot,
     void Function(String playerId)? onPlayerInactivityTimeout,
     bool? determineOrderByDice,
+    GameBoardId boardId = GameBoardId.bely,
   }) async {
     _cancelInactivityTimer();
     _sessionGeneration++;
+    _selectedBoardId =
+        GameBoardPreset.byId(boardId).isAvailable ? boardId : GameBoardId.bely;
     _isMultiplayer = true;
     _isMultiplayerHost = true;
     _isSpectator = false;
@@ -1349,6 +1362,7 @@ class GameViewModel extends ChangeNotifier {
         : max(0, _inactivityDeadline!.difference(DateTime.now()).inMilliseconds);
     return <String, dynamic>{
       'seq': _snapshotSeq,
+      'boardId': _selectedBoardId.code,
       'players': _players.map((p) => p.toJson()).toList(),
       'properties': _properties.values.map((p) => p.toJson()).toList(),
       'currentPlayerIndex': _currentPlayerIndex,
@@ -1430,6 +1444,7 @@ class GameViewModel extends ChangeNotifier {
     _extraRollGranted = (snapshot['extraRollGranted'] as bool?) ?? false;
     _pendingCreditorId = snapshot['pendingCreditorId'] as String?;
     _turnNumber = (snapshot['turnNumber'] as int?) ?? 1;
+    _selectedBoardId = GameBoardId.fromCode(snapshot['boardId'] as String?);
     _snapshotSeq = max(_snapshotSeq, (snapshot['seq'] as int?) ?? 0);
 
     final prevPhase = _phase;
@@ -4716,6 +4731,7 @@ class GameViewModel extends ChangeNotifier {
       'die1': _die1,
       'die2': _die2,
       'turnNumber': _turnNumber,
+      'boardId': _selectedBoardId.code,
       'phase': _phase.index,
       'passDeviceHandoffEnabled': _passDeviceHandoffEnabled,
       'chronicle': _chronicle.take(35).map((e) => e.toJson()).toList(),

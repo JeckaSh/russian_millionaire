@@ -601,7 +601,7 @@ void main() {
     await tester.pump();
 
     // 1. Main Menu has active "Сетевая игра", "Одиночная игра", "Настройки", "Правила"
-    expect(find.text('БЕЛЫЙ • МОНОПОЛИЯ'), findsOneWidget);
+    expect(find.text('РУССКИЙ МИЛЛИОНЕР'), findsOneWidget);
     expect(find.text('Одиночная игра'), findsOneWidget);
     expect(find.text('Сетевая игра'), findsOneWidget);
     expect(find.text('Настройки'), findsOneWidget);

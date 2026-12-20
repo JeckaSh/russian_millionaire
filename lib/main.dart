@@ -24,6 +24,8 @@ void main() {
   runApp(const BelyMonopolyApp());
 }
 
+typedef RussianMillionaireApp = BelyMonopolyApp;
+
 class BelyMonopolyApp extends StatefulWidget {
   const BelyMonopolyApp({
     super.key,
@@ -77,8 +79,9 @@ class _BelyMonopolyAppState extends State<BelyMonopolyApp> {
     _initialInviteRoomCode = RoomInviteLinkHelper.extractRoomCodeFromUri(
       launchUri,
     );
-    _initialInviteAsSpectator =
-        RoomInviteLinkHelper.isSpectatorInviteUri(launchUri);
+    _initialInviteAsSpectator = RoomInviteLinkHelper.isSpectatorInviteUri(
+      launchUri,
+    );
 
     _bootstrapApp();
   }
@@ -177,7 +180,7 @@ class _BelyMonopolyAppState extends State<BelyMonopolyApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Монополия - Белый',
+      title: 'Русский Миллионер',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.buildTheme(),
       home: GameScreen(

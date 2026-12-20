@@ -1,7 +1,7 @@
 name: white_city_monopoly
-description: "Белый: Монополия — современная настольная экономическая стратегия по локациям города Белый Тверской области (Flutter + Flame PWA)."
+description: "Русский Миллионер — современная настольная экономическая стратегия по городам России (Flutter + Flame PWA + онлайн-мультиплеер)."
 publish_to: 'none'
-version: 0.0.13+13
+version: 0.0.14+14
 
 environment:
   sdk: ^3.13.1

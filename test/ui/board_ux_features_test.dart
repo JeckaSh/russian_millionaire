@@ -1,8 +1,13 @@
+import 'dart:math';
+
 import 'package:flame/components.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:white_city_monopoly/data/services/multiplayer_service.dart';
+import 'package:white_city_monopoly/data/services/room_transport.dart';
 import 'package:white_city_monopoly/data/services/settings_service.dart';
+import 'package:white_city_monopoly/domain/models/game_board_map.dart';
 import 'package:white_city_monopoly/domain/models/player.dart';
 import 'package:white_city_monopoly/domain/models/trade_and_auction_models.dart';
 import 'package:white_city_monopoly/main.dart';
@@ -427,6 +432,98 @@ void main() {
 
       expect(vm.awaitingTurnHandoff, isFalse);
       expect(find.text('Бросить кубики (Игрок 2)'), findsOneWidget);
+    });
+
+    testWidgets(
+        'Russian Millionaire titles and BoardMapSelector (Bely + Moscow stub) work in Single-Player and Multiplayer',
+        (tester) async {
+      tester.view.physicalSize = const Size(430, 932);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final hub = InMemoryRoomTransportHub();
+      final vm = GameViewModel(
+        enableAnimations: false,
+        enableTurnOrderRollOff: false,
+      );
+      final mp = MultiplayerService(
+        transportFactory: hub.createTransport,
+        random: Random(99),
+      )..attachViewModel(vm);
+      addTearDown(() {
+        mp.dispose();
+        vm.dispose();
+      });
+
+      await tester.pumpWidget(
+        RussianMillionaireApp(
+          viewModel: vm,
+          multiplayerService: mp,
+        ),
+      );
+      await tester.pump();
+
+      // 1. Main menu & MaterialApp title use "Русский Миллионер"
+      final materialApp = tester.widget<MaterialApp>(find.byType(MaterialApp));
+      expect(materialApp.title, equals('Русский Миллионер'));
+      expect(find.text('РУССКИЙ МИЛЛИОНЕР'), findsOneWidget);
+
+      await tester.tap(find.text('Правила'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Краткий справочник «Русский Миллионер»'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Понятно, к игре'));
+      await tester.pumpAndSettle();
+
+      // 2. Single-player setup shows BoardMapSelector (Город Белый + Москва stub)
+      await tester.tap(find.text('Одиночная игра'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Игровое поле'), findsOneWidget);
+      expect(find.text('Город Белый'), findsOneWidget);
+      expect(find.text('Москва'), findsOneWidget);
+      expect(find.text('ДОСТУПНО'), findsOneWidget);
+      expect(find.text('СКОРО'), findsOneWidget);
+
+      // Tapping Moscow stub shows coming-soon message and keeps Город Белый selected
+      await tester.tap(find.text('Москва'));
+      await tester.pump();
+      expect(
+        find.textContaining('Игровое поле «Москва» находится в разработке'),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.text('Главное меню'));
+      await tester.pumpAndSettle();
+
+      // 3. Multiplayer lobby shows BoardMapSelector and propagates Город Белый into room lobby
+      await tester.tap(find.text('Сетевая игра'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Игровое поле'), findsOneWidget);
+      expect(find.text('Город Белый'), findsOneWidget);
+      expect(find.text('Москва'), findsOneWidget);
+
+      await tester.tap(find.text('Москва'));
+      await tester.pump();
+      expect(
+        find.textContaining('Игровое поле «Москва» находится в разработке'),
+        findsOneWidget,
+      );
+
+      final createRoomBtn = find.text('Создать игру');
+      await tester.ensureVisible(createRoomBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(createRoomBtn);
+      await tester.pumpAndSettle();
+
+      expect(mp.boardId, equals(GameBoardId.bely));
+      expect(find.text('Игровое поле: Город Белый'), findsOneWidget);
     });
   });
 }

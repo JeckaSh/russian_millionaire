@@ -149,7 +149,7 @@ class MortgageTransferOverlayCard extends StatelessWidget {
                     border: Border.all(color: Colors.white10),
                   ),
                   child: Text(
-                    'По классическим правилам Монополии при получении заложенного участка выберите одно из двух:\n'
+                    'По классическим правилам «Русского Миллионера» при получении заложенного участка выберите одно из двух:\n'
                     '• Выкупить сразу за ${tile.unmortgageCost} млн (${tile.mortgageValue} + 10%) — залог снимется и рента заработает сразу.\n'
                     '• Оставить в залоге, уплатив банку только 10% комиссии (${tile.mortgageTransferFee} млн) сейчас (позже выкуп снова составит ${tile.unmortgageCost} млн).',
                     style: const TextStyle(

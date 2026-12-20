@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'game_board_map.dart';
 import 'player.dart';
 
 enum MultiplayerStatus {
@@ -111,6 +112,7 @@ class PublicRoomListing {
     required this.humanPlayers,
     required this.maxPlayers,
     required this.updatedAtMs,
+    this.boardId = GameBoardId.bely,
   });
 
   factory PublicRoomListing.fromJson(Map<String, dynamic> json) {
@@ -122,6 +124,7 @@ class PublicRoomListing {
       humanPlayers: (json['humanPlayers'] as int?) ?? 1,
       maxPlayers: (json['maxPlayers'] as int?) ?? 4,
       updatedAtMs: (json['updatedAtMs'] as int?) ?? 0,
+      boardId: GameBoardId.fromCode(json['boardId'] as String?),
     );
   }
 
@@ -132,6 +135,7 @@ class PublicRoomListing {
   final int humanPlayers;
   final int maxPlayers;
   final int updatedAtMs;
+  final GameBoardId boardId;
 
   bool get hasOpenSeat => currentPlayers < maxPlayers;
 
@@ -143,5 +147,6 @@ class PublicRoomListing {
         'humanPlayers': humanPlayers,
         'maxPlayers': maxPlayers,
         'updatedAtMs': updatedAtMs,
+        'boardId': boardId.code,
       };
 }

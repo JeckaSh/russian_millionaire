@@ -12,7 +12,7 @@ Future<void> showPwaInstallGuideSheet(
     if (installed && context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Приложение «Белый: Монополия» установлено!'),
+          content: Text('Приложение «Русский Миллионер» установлено!'),
         ),
       );
       return;
@@ -80,7 +80,7 @@ Future<void> showPwaInstallGuideSheet(
                 steps:
                     '1. Откройте меню браузера (⋮ в углу экрана).\n'
                     '2. Нажмите «Установить приложение» или «Добавить на гл. экран».\n'
-                    '3. Подтвердите установку ярлыка «Белый».',
+                    '3. Подтвердите установку ярлыка «Русский Миллионер».',
               ),
               const SizedBox(height: 18),
               SizedBox(
