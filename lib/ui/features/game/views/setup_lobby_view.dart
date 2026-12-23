@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 
-import '../../../../data/services/pwa_install_service.dart';
 import '../../../../data/services/settings_service.dart';
 import '../../../../domain/models/game_board_map.dart';
 import '../../../../domain/models/player.dart';
@@ -8,12 +7,16 @@ import '../../../core/app_theme.dart';
 import '../../../core/widgets/game_ui_kit.dart';
 import '../view_models/game_view_model.dart';
 import 'board_map_selector.dart';
-import 'pwa_install_sheet.dart';
 import 'rules_guide_sheet.dart';
 
 enum LocalGameFormat {
   singlePlayer,
   sameDevice,
+}
+
+enum _SetupStep {
+  selectBoard,
+  configurePlayers,
 }
 
 class _EditableParticipantSlot {
@@ -34,15 +37,17 @@ class SetupLobbyView extends StatefulWidget {
   const SetupLobbyView({
     super.key,
     required this.viewModel,
-    required this.pwaService,
     required this.settingsService,
     required this.onBackToMainMenu,
+    this.mode = LocalGameFormat.singlePlayer,
+    this.stepOneBackLabel = 'Главное меню',
   });
 
   final GameViewModel viewModel;
-  final PwaInstallService pwaService;
   final SettingsService settingsService;
   final VoidCallback onBackToMainMenu;
+  final LocalGameFormat mode;
+  final String stepOneBackLabel;
 
   @override
   State<SetupLobbyView> createState() => _SetupLobbyViewState();
@@ -69,7 +74,7 @@ class _SetupLobbyViewState extends State<SetupLobbyView> {
     'Технопарк Нача',
   ];
 
-  LocalGameFormat _format = LocalGameFormat.singlePlayer;
+  _SetupStep _step = _SetupStep.selectBoard;
   GameBoardId _selectedBoardId = GameBoardId.bely;
 
   // Single-player state: 1 human + 1..5 bots
@@ -212,7 +217,7 @@ class _SetupLobbyViewState extends State<SetupLobbyView> {
   void _startMatch() {
     final List<PlayerConfig> configs;
 
-    if (_format == LocalGameFormat.singlePlayer) {
+    if (widget.mode == LocalGameFormat.singlePlayer) {
       final heroName = _heroNameController.text.trim().isEmpty
           ? widget.settingsService.nickname
           : _heroNameController.text.trim();
@@ -264,14 +269,16 @@ class _SetupLobbyViewState extends State<SetupLobbyView> {
 
     widget.viewModel.startNewGame(
       configs,
-      passDeviceHandoff:
-          _format == LocalGameFormat.sameDevice && _passDeviceHandoffEnabled,
+      passDeviceHandoff: widget.mode == LocalGameFormat.sameDevice &&
+          _passDeviceHandoffEnabled,
       boardId: _selectedBoardId,
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    final isBoardStep = _step == _SetupStep.selectBoard;
+
     return Scaffold(
       body: Container(
         decoration: AppTheme.screenBackdropDecoration,
@@ -283,8 +290,12 @@ class _SetupLobbyViewState extends State<SetupLobbyView> {
                 padding: const EdgeInsets.fromLTRB(18, 12, 18, 28),
                 children: <Widget>[
                   SubScreenHeaderBar(
-                    backLabel: 'Главное меню',
-                    onBack: widget.onBackToMainMenu,
+                    backLabel: isBoardStep
+                        ? widget.stepOneBackLabel
+                        : 'Выбор поля',
+                    onBack: isBoardStep
+                        ? widget.onBackToMainMenu
+                        : () => setState(() => _step = _SetupStep.selectBoard),
                     trailing: TextButton.icon(
                       onPressed: () => showRulesGuideSheet(context),
                       icon: const Icon(Icons.help_outline_rounded, size: 18),
@@ -292,26 +303,18 @@ class _SetupLobbyViewState extends State<SetupLobbyView> {
                     ),
                   ),
                   const SizedBox(height: 14),
-                  _buildHeader(),
+                  _buildHeader(isBoardStep: isBoardStep),
                   const SizedBox(height: 16),
-                  if (widget.viewModel.hasSavedSession) ...<Widget>[
+                  if (isBoardStep &&
+                      widget.viewModel.hasSavedSession) ...<Widget>[
                     _buildResumeCard(),
                     const SizedBox(height: 14),
                   ],
-                  _buildSetupCard(),
+                  if (isBoardStep)
+                    _buildBoardSelectionCard()
+                  else
+                    _buildPlayersSetupCard(),
                   const SizedBox(height: 14),
-                  ListenableBuilder(
-                    listenable: widget.pwaService,
-                    builder: (context, _) {
-                      if (widget.pwaService.isInstalled) {
-                        return const SizedBox.shrink();
-                      }
-                      return Padding(
-                        padding: const EdgeInsets.only(bottom: 14),
-                        child: _buildPwaBanner(context),
-                      );
-                    },
-                  ),
                   _buildCityHighlightsCard(),
                 ],
               ),
@@ -322,35 +325,40 @@ class _SetupLobbyViewState extends State<SetupLobbyView> {
     );
   }
 
-  Widget _buildHeader() {
-    return const Row(
+  Widget _buildHeader({required bool isBoardStep}) {
+    final selectedBoard = GameBoardPreset.byId(_selectedBoardId);
+    return Row(
       children: <Widget>[
         CircleAvatar(
           radius: 24,
-          backgroundColor: Color(0x2638BDF8),
+          backgroundColor: const Color(0x2638BDF8),
           child: Icon(
-            Icons.sports_esports_rounded,
+            isBoardStep ? Icons.map_rounded : Icons.groups_rounded,
             size: 27,
             color: AppTheme.goldLight,
           ),
         ),
-        SizedBox(width: 14),
+        const SizedBox(width: 14),
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
               Text(
-                'Настройка партии (до 6 игроков)',
-                style: TextStyle(
+                isBoardStep
+                    ? 'Выбор игрового поля'
+                    : 'Настройка количества игроков',
+                style: const TextStyle(
                   fontSize: 20.5,
                   fontWeight: FontWeight.w900,
                   color: AppTheme.ivory,
                 ),
               ),
-              SizedBox(height: 2),
+              const SizedBox(height: 2),
               Text(
-                'Выберите формат игры, настройте участников и фишки',
-                style: TextStyle(
+                isBoardStep
+                    ? 'Шаг 1 из 2 • Выберите город для новой партии'
+                    : 'Шаг 2 из 2 • Поле: ${selectedBoard.cityTitle} (до $maxPlayers игроков)',
+                style: const TextStyle(
                   color: AppTheme.mutedText,
                   fontSize: 12.8,
                 ),
@@ -412,22 +420,14 @@ class _SetupLobbyViewState extends State<SetupLobbyView> {
     );
   }
 
-  Widget _buildSetupCard() {
+  Widget _buildBoardSelectionCard() {
     return GlassPanel(
       padding: const EdgeInsets.all(18),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          BoardMapSelector(
-            selectedBoardId: _selectedBoardId,
-            onBoardSelected: (id) => setState(() => _selectedBoardId = id),
-          ),
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 13),
-            child: Divider(height: 1, color: Colors.white12),
-          ),
           const Text(
-            'Формат игры',
+            'Доступные города',
             style: TextStyle(
               fontSize: 14.5,
               fontWeight: FontWeight.w800,
@@ -435,46 +435,115 @@ class _SetupLobbyViewState extends State<SetupLobbyView> {
             ),
           ),
           const SizedBox(height: 10),
+          BoardMapSelector(
+            selectedBoardId: _selectedBoardId,
+            expanded: true,
+            onBoardSelected: (id) => setState(() => _selectedBoardId = id),
+          ),
+          const SizedBox(height: 18),
           Row(
             children: <Widget>[
               Expanded(
-                child: _FormatModeCard(
-                  icon: Icons.person_rounded,
-                  title: 'Одиночная игра',
-                  subtitle: 'Вы против 1–5 ботов ИИ',
-                  selected: _format == LocalGameFormat.singlePlayer,
-                  onTap: () =>
-                      setState(() => _format = LocalGameFormat.singlePlayer),
+                child: GameActionButton(
+                  label: 'Назад',
+                  icon: Icons.arrow_back_rounded,
+                  variant: GameButtonVariant.secondary,
+                  expand: true,
+                  onPressed: widget.onBackToMainMenu,
                 ),
               ),
               const SizedBox(width: 10),
               Expanded(
-                child: _FormatModeCard(
-                  icon: Icons.devices_rounded,
-                  title: 'На одном устройстве',
-                  subtitle: 'Игроки и/или боты по очереди',
-                  selected: _format == LocalGameFormat.sameDevice,
-                  onTap: () =>
-                      setState(() => _format = LocalGameFormat.sameDevice),
+                flex: 2,
+                child: GameActionButton(
+                  label: 'Далее',
+                  icon: Icons.arrow_forward_rounded,
+                  variant: GameButtonVariant.primary,
+                  expand: true,
+                  onPressed: () =>
+                      setState(() => _step = _SetupStep.configurePlayers),
                 ),
               ),
             ],
           ),
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 14),
-            child: Divider(height: 1, color: Colors.white12),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPlayersSetupCard() {
+    final selectedBoard = GameBoardPreset.byId(_selectedBoardId);
+    return GlassPanel(
+      padding: const EdgeInsets.all(18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: AppTheme.gold.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: AppTheme.gold.withValues(alpha: 0.35)),
+            ),
+            child: Row(
+              children: <Widget>[
+                Icon(selectedBoard.icon, size: 18, color: AppTheme.goldLight),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Игровое поле: ${selectedBoard.cityTitle}',
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w800,
+                      color: AppTheme.ivory,
+                    ),
+                  ),
+                ),
+                TextButton(
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                  ),
+                  onPressed: () =>
+                      setState(() => _step = _SetupStep.selectBoard),
+                  child: const Text(
+                    'Сменить',
+                    style: TextStyle(fontWeight: FontWeight.w800),
+                  ),
+                ),
+              ],
+            ),
           ),
-          if (_format == LocalGameFormat.singlePlayer)
+          const SizedBox(height: 14),
+          if (widget.mode == LocalGameFormat.singlePlayer)
             _buildSinglePlayerSection()
           else
             _buildSameDeviceSection(),
-          const SizedBox(height: 12),
-          GameActionButton(
-            label: 'Начать игру в городе Белый',
-            icon: Icons.casino_rounded,
-            variant: GameButtonVariant.primary,
-            expand: true,
-            onPressed: _startMatch,
+          const SizedBox(height: 14),
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: GameActionButton(
+                  label: 'Назад',
+                  icon: Icons.arrow_back_rounded,
+                  variant: GameButtonVariant.secondary,
+                  expand: true,
+                  onPressed: () =>
+                      setState(() => _step = _SetupStep.selectBoard),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                flex: 2,
+                child: GameActionButton(
+                  label: 'Начать игру',
+                  icon: Icons.casino_rounded,
+                  variant: GameButtonVariant.primary,
+                  expand: true,
+                  onPressed: _startMatch,
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -841,52 +910,6 @@ class _SetupLobbyViewState extends State<SetupLobbyView> {
     );
   }
 
-  Widget _buildPwaBanner(BuildContext context) {
-    final directPrompt = widget.pwaService.canPromptInstall;
-    return GlassPanel(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      borderRadius: 18,
-      child: Row(
-        children: <Widget>[
-          const Icon(
-            Icons.install_mobile_rounded,
-            color: AppTheme.goldLight,
-            size: 26,
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                const Text(
-                  'Установить как приложение на телефон',
-                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
-                ),
-                Text(
-                  directPrompt
-                      ? 'Доступна быстрая PWA-установка в одно нажатие'
-                      : 'Полноэкранный режим на Android и iPhone без магазина',
-                  style: const TextStyle(
-                    color: AppTheme.mutedText,
-                    fontSize: 12,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 8),
-          GameActionButton(
-            label: directPrompt ? 'Установить' : 'Как?',
-            compact: true,
-            variant: GameButtonVariant.secondary,
-            onPressed: () =>
-                showPwaInstallGuideSheet(context, widget.pwaService),
-          ),
-        ],
-      ),
-    );
-  }
-
   Widget _buildCityHighlightsCard() {
     return GlassPanel(
       padding: const EdgeInsets.all(15),
@@ -911,91 +934,6 @@ class _SetupLobbyViewState extends State<SetupLobbyView> {
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _FormatModeCard extends StatelessWidget {
-  const _FormatModeCard({
-    required this.icon,
-    required this.title,
-    required this.subtitle,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final IconData icon;
-  final String title;
-  final String subtitle;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(16),
-        onTap: onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 180),
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            color: selected
-                ? AppTheme.gold.withValues(alpha: 0.20)
-                : AppTheme.surfaceElevated,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-              color: selected ? AppTheme.gold : Colors.white12,
-              width: selected ? 1.8 : 1.0,
-            ),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Row(
-                children: <Widget>[
-                  Icon(
-                    icon,
-                    size: 20,
-                    color: selected ? AppTheme.goldLight : AppTheme.mutedText,
-                  ),
-                  const Spacer(),
-                  Icon(
-                    selected
-                        ? Icons.radio_button_checked_rounded
-                        : Icons.radio_button_off_rounded,
-                    size: 17,
-                    color: selected ? AppTheme.goldLight : Colors.white24,
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Text(
-                title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 13.8,
-                  fontWeight: FontWeight.w900,
-                  color: selected ? AppTheme.ivory : AppTheme.mutedText,
-                ),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                subtitle,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 11.3,
-                  height: 1.25,
-                  color: AppTheme.mutedText,
-                ),
-              ),
-            ],
-          ),
-        ),
       ),
     );
   }

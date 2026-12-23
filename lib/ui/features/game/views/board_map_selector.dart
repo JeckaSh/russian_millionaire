@@ -11,10 +11,14 @@ class BoardMapSelector extends StatelessWidget {
     super.key,
     required this.selectedBoardId,
     required this.onBoardSelected,
+    this.expanded = false,
   });
 
   final GameBoardId selectedBoardId;
   final ValueChanged<GameBoardId> onBoardSelected;
+
+  /// Large vertical cards with descriptions (dedicated board-selection step).
+  final bool expanded;
 
   void _handlePresetTap(BuildContext context, GameBoardPreset preset) {
     if (!preset.isAvailable) {
@@ -37,6 +41,24 @@ class BoardMapSelector extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (expanded) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          for (final preset in GameBoardPreset.all) ...<Widget>[
+            _BoardPresetTile(
+              preset: preset,
+              selected: selectedBoardId == preset.id,
+              expanded: true,
+              onTap: () => _handlePresetTap(context, preset),
+            ),
+            if (preset != GameBoardPreset.all.last) const SizedBox(height: 10),
+          ],
+        ],
+      );
+    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
@@ -79,14 +101,142 @@ class _BoardPresetTile extends StatelessWidget {
     required this.preset,
     required this.selected,
     required this.onTap,
+    this.expanded = false,
   });
 
   final GameBoardPreset preset;
   final bool selected;
   final VoidCallback onTap;
+  final bool expanded;
+
+  Widget _buildExpanded() {
+    final available = preset.isAvailable;
+    final accent = available ? AppTheme.goldLight : AppTheme.mutedText;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: selected
+                ? AppTheme.gold.withValues(alpha: 0.18)
+                : AppTheme.surfaceElevated
+                    .withValues(alpha: available ? 1.0 : 0.6),
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(
+              color: selected
+                  ? AppTheme.gold
+                  : (available ? Colors.white24 : Colors.white12),
+              width: selected ? 2.0 : 1.0,
+            ),
+          ),
+          child: Row(
+            children: <Widget>[
+              Container(
+                width: 54,
+                height: 54,
+                decoration: BoxDecoration(
+                  color: (available ? AppTheme.gold : Colors.white)
+                      .withValues(alpha: available ? 0.18 : 0.06),
+                  borderRadius: BorderRadius.circular(15),
+                ),
+                child: Icon(preset.icon, size: 30, color: accent),
+              ),
+              const SizedBox(width: 13),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Row(
+                      children: <Widget>[
+                        Flexible(
+                          child: Text(
+                            preset.cityTitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 16.5,
+                              fontWeight: FontWeight.w900,
+                              color: available
+                                  ? AppTheme.ivory
+                                  : AppTheme.mutedText,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: available
+                                ? AppTheme.emeraldLight.withValues(alpha: 0.18)
+                                : AppTheme.amberLight.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(7),
+                          ),
+                          child: Text(
+                            preset.badgeLabel,
+                            style: TextStyle(
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w900,
+                              letterSpacing: 0.5,
+                              color: available
+                                  ? AppTheme.emeraldLight
+                                  : AppTheme.amberLight,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      preset.regionSubtitle,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: AppTheme.goldLight,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      preset.description,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 11.8,
+                        height: 1.3,
+                        color: AppTheme.mutedText,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Icon(
+                available
+                    ? (selected
+                        ? Icons.check_circle_rounded
+                        : Icons.radio_button_off_rounded)
+                    : Icons.lock_outline_rounded,
+                size: 24,
+                color: available
+                    ? (selected ? AppTheme.goldLight : Colors.white24)
+                    : AppTheme.amberLight,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
+    if (expanded) return _buildExpanded();
     final available = preset.isAvailable;
     final borderColor = selected
         ? AppTheme.gold

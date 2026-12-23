@@ -40,7 +40,7 @@ jobs:
 
       - name: Build Flutter Web PWA (Dual Wasm + CanvasKit & Offline SW)
         run: |
-          flutter build web --release --wasm --no-web-resources-cdn --base-href "/${{ github.event.repository.name }}/"
+          flutter build web --release --wasm --no-web-resources-cdn --base-href "/russian_millionaire/"
           dart run tool/generate_pwa_cache_list.dart
 
       - name: Prepare unique artifact name per attempt

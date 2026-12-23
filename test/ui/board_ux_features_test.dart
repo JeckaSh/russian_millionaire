@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:white_city_monopoly/data/services/multiplayer_service.dart';
+import 'package:white_city_monopoly/data/services/pwa_install_service.dart';
 import 'package:white_city_monopoly/data/services/room_transport.dart';
 import 'package:white_city_monopoly/data/services/settings_service.dart';
 import 'package:white_city_monopoly/domain/models/game_board_map.dart';
@@ -386,10 +387,12 @@ void main() {
       await tester.tap(find.text('Вернуться в главное меню'));
       await tester.pumpAndSettle();
 
-      // 2. Open Same-Device setup, verify handoff option is enabled, start match!
-      await tester.tap(find.text('Одиночная игра'));
+      // 2. Open Same-Device setup via Сетевая игра -> На одном устройстве -> Далее, start match!
+      await tester.tap(find.text('Сетевая игра'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('На одном устройстве'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Далее'));
       await tester.pumpAndSettle();
 
       expect(
@@ -397,7 +400,7 @@ void main() {
         findsOneWidget,
       );
 
-      final startBtn = find.text('Начать игру в городе Белый');
+      final startBtn = find.text('Начать игру');
       await tester.ensureVisible(startBtn);
       await tester.pumpAndSettle();
       await tester.tap(startBtn);
@@ -480,15 +483,17 @@ void main() {
       await tester.tap(find.text('Понятно, к игре'));
       await tester.pumpAndSettle();
 
-      // 2. Single-player setup shows BoardMapSelector (Город Белый + Москва stub)
+      // 2. Single-player setup opens Step 1 (Board selection with Назад / Далее)
       await tester.tap(find.text('Одиночная игра'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Игровое поле'), findsOneWidget);
+      expect(find.text('Выбор игрового поля'), findsOneWidget);
       expect(find.text('Город Белый'), findsOneWidget);
       expect(find.text('Москва'), findsOneWidget);
       expect(find.text('ДОСТУПНО'), findsOneWidget);
       expect(find.text('СКОРО'), findsOneWidget);
+      expect(find.text('Назад'), findsOneWidget);
+      expect(find.text('Далее'), findsOneWidget);
 
       // Tapping Moscow stub shows coming-soon message and keeps Город Белый selected
       await tester.tap(find.text('Москва'));
@@ -498,14 +503,35 @@ void main() {
         findsOneWidget,
       );
 
-      await tester.tap(find.text('Главное меню'));
+      // Step 2 -> Настройка количества игроков (with Назад / Начать игру)
+      await tester.tap(find.text('Далее'));
       await tester.pumpAndSettle();
+      expect(find.text('Настройка количества игроков'), findsOneWidget);
+      expect(find.text('Назад'), findsOneWidget);
+      expect(find.text('Начать игру'), findsOneWidget);
 
-      // 3. Multiplayer lobby shows BoardMapSelector and propagates Город Белый into room lobby
+      // Step 2 "Назад" returns to Step 1, and Step 1 "Назад" returns to Main Menu
+      await tester.tap(find.text('Назад'));
+      await tester.pumpAndSettle();
+      expect(find.text('Выбор игрового поля'), findsOneWidget);
+
+      await tester.tap(find.text('Назад'));
+      await tester.pumpAndSettle();
+      expect(find.text('РУССКИЙ МИЛЛИОНЕР'), findsOneWidget);
+
+      // 3. Multiplayer lobby: "На одном устройстве" / "Через Интернет" -> Board -> Players -> Room
       await tester.tap(find.text('Сетевая игра'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Игровое поле'), findsOneWidget);
+      expect(find.text('На одном устройстве'), findsOneWidget);
+      expect(find.text('Через Интернет'), findsOneWidget);
+      await tester.tap(find.text('Через Интернет'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Создать игру'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Выбор игрового поля'), findsOneWidget);
       expect(find.text('Город Белый'), findsOneWidget);
       expect(find.text('Москва'), findsOneWidget);
 
@@ -516,6 +542,10 @@ void main() {
         findsOneWidget,
       );
 
+      await tester.tap(find.text('Далее'));
+      await tester.pumpAndSettle();
+      expect(find.text('Настройка количества игроков'), findsOneWidget);
+
       final createRoomBtn = find.text('Создать игру');
       await tester.ensureVisible(createRoomBtn);
       await tester.pumpAndSettle();
@@ -524,6 +554,66 @@ void main() {
 
       expect(mp.boardId, equals(GameBoardId.bely));
       expect(find.text('Игровое поле: Город Белый'), findsOneWidget);
+    });
+
+    testWidgets(
+        'PWA install prompt appears only in Main Menu and only on Web',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      // 1. Non-Web (e.g. Android/Windows/iOS native): never shows in Main Menu
+      final nativeVm = GameViewModel(
+        enableAnimations: false,
+        enableTurnOrderRollOff: false,
+      );
+      addTearDown(nativeVm.dispose);
+
+      await tester.pumpWidget(
+        RussianMillionaireApp(
+          viewModel: nativeVm,
+          pwaInstallService: PwaInstallService(isWebOverride: false),
+        ),
+      );
+      await tester.pump();
+      expect(find.text('Установить на телефон (PWA)'), findsNothing);
+
+      // 2. Web version: shown in Main Menu, absent in SetupLobbyView and GameScreen
+      final webVm = GameViewModel(
+        enableAnimations: false,
+        enableTurnOrderRollOff: false,
+      );
+      addTearDown(webVm.dispose);
+
+      await tester.pumpWidget(
+        RussianMillionaireApp(
+          key: UniqueKey(),
+          viewModel: webVm,
+          pwaInstallService: PwaInstallService(isWebOverride: true),
+        ),
+      );
+      await tester.pump();
+      expect(find.text('Установить на телефон (PWA)'), findsOneWidget);
+
+      await tester.tap(find.text('Одиночная игра'));
+      await tester.pumpAndSettle();
+      expect(find.text('Установить на телефон (PWA)'), findsNothing);
+      expect(find.text('Установить как приложение на телефон'), findsNothing);
+
+      await tester.tap(find.text('Далее'));
+      await tester.pumpAndSettle();
+      final startBtn = find.text('Начать игру');
+      await tester.ensureVisible(startBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(startBtn);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      expect(find.byTooltip('Установить PWA'), findsNothing);
     });
   });
 }

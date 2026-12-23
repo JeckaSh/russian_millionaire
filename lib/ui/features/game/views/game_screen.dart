@@ -21,7 +21,6 @@ import 'main_menu_view.dart';
 import 'mortgage_transfer_overlay.dart';
 import 'multiplayer_lobby_view.dart';
 import 'player_portfolio_sheet.dart';
-import 'pwa_install_sheet.dart';
 import 'rules_guide_sheet.dart';
 import 'settings_view.dart';
 import 'setup_lobby_view.dart';
@@ -128,6 +127,7 @@ class _GameScreenState extends State<GameScreen> {
             );
           } else if (_section == _MenuSection.multiplayer) {
             menuScreen = MultiplayerLobbyView(
+              viewModel: widget.viewModel,
               multiplayerService: widget.multiplayerService,
               settingsService: widget.settingsService,
               initialRoomCode: widget.initialInviteRoomCode,
@@ -139,7 +139,6 @@ class _GameScreenState extends State<GameScreen> {
           } else if (_section == _MenuSection.singlePlayer) {
             menuScreen = SetupLobbyView(
               viewModel: widget.viewModel,
-              pwaService: widget.pwaService,
               settingsService: widget.settingsService,
               onBackToMainMenu: () =>
                   setState(() => _section = _MenuSection.mainMenu),
@@ -768,23 +767,6 @@ class _GameScreenState extends State<GameScreen> {
             icon: const Icon(Icons.help_outline_rounded),
             onPressed: () => showRulesGuideSheet(context),
           ),
-          ListenableBuilder(
-            listenable: widget.pwaService,
-            builder: (context, _) {
-              if (widget.pwaService.isInstalled) {
-                return const SizedBox.shrink();
-              }
-              return IconButton(
-                tooltip: 'Установить PWA',
-                icon: const Icon(
-                  Icons.install_mobile_rounded,
-                  color: AppTheme.goldLight,
-                ),
-                onPressed: () =>
-                    showPwaInstallGuideSheet(context, widget.pwaService),
-              );
-            },
-          ),
           if (!widget.viewModel.isMultiplayer ||
               widget.viewModel.isMultiplayerHost)
             IconButton(
@@ -1129,120 +1111,123 @@ class _GameScreenState extends State<GameScreen> {
                     width: isActive ? 1.8 : 1.0,
                   ),
                 ),
-                child: ListTile(
-                  dense: true,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(15),
-                  ),
-                  onTap: () => showPlayerPortfolioSheet(
-                    context,
-                    viewModel: widget.viewModel,
-                    player: player,
-                  ),
-                  leading: CircleAvatar(
-                    radius: 17,
-                    backgroundColor:
-                        player.isBankrupt ? Colors.grey : player.color,
-                    child: Icon(
-                      player.token.icon,
-                      color: Colors.white,
-                      size: 17,
+                child: Material(
+                  color: Colors.transparent,
+                  child: ListTile(
+                    dense: true,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(15),
                     ),
-                  ),
-                  title: Row(
-                    children: <Widget>[
-                      if (widget.viewModel.phase !=
-                          TurnPhase.determiningOrder) ...<Widget>[
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 5.5,
-                            vertical: 1,
+                    onTap: () => showPlayerPortfolioSheet(
+                      context,
+                      viewModel: widget.viewModel,
+                      player: player,
+                    ),
+                    leading: CircleAvatar(
+                      radius: 17,
+                      backgroundColor:
+                          player.isBankrupt ? Colors.grey : player.color,
+                      child: Icon(
+                        player.token.icon,
+                        color: Colors.white,
+                        size: 17,
+                      ),
+                    ),
+                    title: Row(
+                      children: <Widget>[
+                        if (widget.viewModel.phase !=
+                            TurnPhase.determiningOrder) ...<Widget>[
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 5.5,
+                              vertical: 1,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.white10,
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              '${idx + 1}-й',
+                              style: const TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w900,
+                                color: AppTheme.goldLight,
+                              ),
+                            ),
                           ),
-                          decoration: BoxDecoration(
-                            color: Colors.white10,
-                            borderRadius: BorderRadius.circular(6),
-                          ),
+                          const SizedBox(width: 6),
+                        ],
+                        Flexible(
                           child: Text(
-                            '${idx + 1}-й',
-                            style: const TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.w900,
-                              color: AppTheme.goldLight,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                      ],
-                      Flexible(
-                        child: Text(
-                          widget.viewModel.isMultiplayer &&
-                                  player.id == widget.viewModel.localPlayerId
-                              ? '${player.name} (вы)'
-                              : '${player.name}${player.isBot ? " (ИИ)" : ""}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontWeight: FontWeight.w800,
-                            decoration: player.isBankrupt
-                                ? TextDecoration.lineThrough
-                                : null,
-                          ),
-                        ),
-                      ),
-                      if (isActive) ...<Widget>[
-                        const SizedBox(width: 6),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 6,
-                            vertical: 1.5,
-                          ),
-                          decoration: BoxDecoration(
-                            color: player.color.withValues(alpha: 0.28),
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                          child: const Text(
-                            'ХОД',
+                            widget.viewModel.isMultiplayer &&
+                                    player.id == widget.viewModel.localPlayerId
+                                ? '${player.name} (вы)'
+                                : '${player.name}${player.isBot ? " (ИИ)" : ""}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                              fontSize: 9.5,
-                              fontWeight: FontWeight.w900,
-                              letterSpacing: 0.5,
+                              fontWeight: FontWeight.w800,
+                              decoration: player.isBankrupt
+                                  ? TextDecoration.lineThrough
+                                  : null,
                             ),
                           ),
                         ),
+                        if (isActive) ...<Widget>[
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 1.5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: player.color.withValues(alpha: 0.28),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: const Text(
+                              'ХОД',
+                              style: TextStyle(
+                                fontSize: 9.5,
+                                fontWeight: FontWeight.w900,
+                                letterSpacing: 0.5,
+                              ),
+                            ),
+                          ),
+                        ],
                       ],
-                    ],
-                  ),
-                  subtitle: Text(
-                    'Объектов: $ownedCount'
-                    '${player.jailFreeCards > 0 ? " • Юристов: ${player.jailFreeCards}" : ""}'
-                    '${player.inJail ? " • В отделе полиции" : ""}',
-                    style: const TextStyle(
-                      fontSize: 11.8,
-                      color: AppTheme.mutedText,
                     ),
-                  ),
-                  trailing: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: <Widget>[
-                      Text(
-                        player.isBankrupt ? 'Выбыл' : '${player.cash} млн',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w900,
-                          fontSize: 14.5,
-                          color: player.cash < 0
-                              ? AppTheme.dangerLight
-                              : AppTheme.goldLight,
-                        ),
+                    subtitle: Text(
+                      'Объектов: $ownedCount'
+                      '${player.jailFreeCards > 0 ? " • Юристов: ${player.jailFreeCards}" : ""}'
+                      '${player.inJail ? " • В отделе полиции" : ""}',
+                      style: const TextStyle(
+                        fontSize: 11.8,
+                        color: AppTheme.mutedText,
                       ),
-                      const Text(
-                        'Портфель ›',
-                        style: TextStyle(
-                          fontSize: 10.5,
-                          color: AppTheme.mutedText,
+                    ),
+                    trailing: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: <Widget>[
+                        Text(
+                          player.isBankrupt ? 'Выбыл' : '${player.cash} млн',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w900,
+                            fontSize: 14.5,
+                            color: player.cash < 0
+                                ? AppTheme.dangerLight
+                                : AppTheme.goldLight,
+                          ),
                         ),
-                      ),
-                    ],
+                        const Text(
+                          'Портфель ›',
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            color: AppTheme.mutedText,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               );

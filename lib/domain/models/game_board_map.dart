@@ -22,6 +22,7 @@ class GameBoardPreset {
     required this.cityTitle,
     required this.shortCityName,
     required this.regionSubtitle,
+    required this.description,
     required this.badgeLabel,
     required this.icon,
     required this.isAvailable,
@@ -31,6 +32,7 @@ class GameBoardPreset {
   final String cityTitle;
   final String shortCityName;
   final String regionSubtitle;
+  final String description;
   final String badgeLabel;
   final IconData icon;
   final bool isAvailable;
@@ -40,6 +42,8 @@ class GameBoardPreset {
     cityTitle: 'Город Белый',
     shortCityName: 'Белый',
     regionSubtitle: 'Тверская обл. • 40 клеток',
+    description:
+        'Река Обша, Мост Патона, Соборная гора и 8 городских кварталов',
     badgeLabel: 'ДОСТУПНО',
     icon: Icons.location_city_rounded,
     isAvailable: true,
@@ -50,6 +54,7 @@ class GameBoardPreset {
     cityTitle: 'Москва',
     shortCityName: 'Москва',
     regionSubtitle: 'Столица • В разработке',
+    description: 'Кремль, Садовое кольцо и деловой центр — поле готовится',
     badgeLabel: 'СКОРО',
     icon: Icons.account_balance_rounded,
     isAvailable: false,

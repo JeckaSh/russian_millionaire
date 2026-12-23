@@ -112,13 +112,13 @@ class MainMenuView extends StatelessWidget {
                               MenuModeCardButton(
                                 title: 'Одиночная игра',
                                 subtitle:
-                                    'Против 1–5 ботов ИИ или с друзьями на одном устройстве',
+                                    'Вы против 1–5 ботов ИИ на выбранном городе',
                                 icon: Icons.sports_esports_rounded,
                                 accentColor: AppTheme.gold,
                                 badgeText: hasSavedSession &&
                                         onResumeSession == null
                                     ? 'ПАРТИЯ'
-                                    : 'ИИ / ЛОКАЛЬНО',
+                                    : 'ИИ',
                                 isPrimaryHero: !(hasSavedSession &&
                                     onResumeSession != null),
                                 onPressed: onSinglePlayer,
@@ -127,10 +127,10 @@ class MainMenuView extends StatelessWidget {
                               MenuModeCardButton(
                                 title: 'Сетевая игра',
                                 subtitle:
-                                    'Онлайн-комната по 6-значному коду со смартфонов и ПК',
+                                    'На одном устройстве или через Интернет по коду',
                                 icon: Icons.public_rounded,
                                 accentColor: const Color(0xFF2DD4BF),
-                                badgeText: 'ОНЛАЙН',
+                                badgeText: '2–6 ИГРОКОВ',
                                 onPressed: onMultiplayer,
                               ),
                               const SizedBox(height: 14),
@@ -164,7 +164,7 @@ class MainMenuView extends StatelessWidget {
                         ListenableBuilder(
                           listenable: pwaService,
                           builder: (context, _) {
-                            if (pwaService.isInstalled) {
+                            if (!pwaService.shouldShowInstallPrompt) {
                               return const SizedBox.shrink();
                             }
                             return Padding(

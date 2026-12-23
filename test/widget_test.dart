@@ -634,12 +634,24 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Игрок: Бельский Инвестор'), findsOneWidget);
 
-    // 3. Open Multiplayer, create room with 6-digit code, add bot, start game!
+    // 3. Open Multiplayer -> "Через Интернет" -> Board -> Players -> Create room!
     await tester.tap(find.text('Сетевая игра'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('На одном устройстве'), findsOneWidget);
+    expect(find.text('Через Интернет'), findsOneWidget);
+    await tester.tap(find.text('Через Интернет'));
     await tester.pumpAndSettle();
 
     expect(find.text('Создать игру'), findsOneWidget);
     expect(find.text('Присоединиться к комнате'), findsOneWidget);
+
+    await tester.tap(find.text('Создать игру'));
+    await tester.pumpAndSettle();
+    expect(find.text('Выбор игрового поля'), findsOneWidget);
+    await tester.tap(find.text('Далее'));
+    await tester.pumpAndSettle();
+    expect(find.text('Настройка количества игроков'), findsOneWidget);
 
     await tester.tap(find.text('Создать игру'));
     await tester.pumpAndSettle();
@@ -712,18 +724,39 @@ void main() {
     await tester.pumpWidget(BelyMonopolyApp(viewModel: vm));
     await tester.pump();
 
-    // Open local game setup from Main Menu
+    // Open Single-Player setup from Main Menu (Step 1: Board selection)
     await tester.tap(find.text('Одиночная игра'));
     await tester.pumpAndSettle();
 
-    // Two format options are shown: "Одиночная игра" and "На одном устройстве"
-    expect(find.text('Формат игры'), findsOneWidget);
-    expect(find.text('Одиночная игра'), findsOneWidget);
-    expect(find.text('На одном устройстве'), findsOneWidget);
-    expect(find.text('Количество ботов:'), findsOneWidget);
+    expect(find.text('Выбор игрового поля'), findsOneWidget);
+    expect(find.text('Город Белый'), findsOneWidget);
+    expect(find.text('Москва'), findsOneWidget);
+    expect(find.text('Назад'), findsOneWidget);
+    expect(find.text('Далее'), findsOneWidget);
 
-    // Switch to "На одном устройстве" and add human players & bots up to 6
+    await tester.tap(find.text('Далее'));
+    await tester.pumpAndSettle();
+
+    // Step 2: Single-Player only (1-5 bots), without "На одном устройстве"
+    expect(find.text('Настройка количества игроков'), findsOneWidget);
+    expect(find.text('Количество ботов:'), findsOneWidget);
+    expect(find.text('На одном устройстве'), findsNothing);
+    expect(find.text('Назад'), findsOneWidget);
+    expect(find.text('Начать игру'), findsOneWidget);
+
+    // Return to Main Menu and open "Сетевая игра" -> "На одном устройстве"
+    await tester.tap(find.text('Назад'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Назад'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Сетевая игра'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('На одном устройстве'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Выбор игрового поля'), findsOneWidget);
+    await tester.tap(find.text('Далее'));
     await tester.pumpAndSettle();
 
     expect(
@@ -749,12 +782,9 @@ void main() {
 
     expect(find.textContaining('Сейчас участников: 6/6'), findsOneWidget);
 
-    final startBtn = find.text('Начать игру в городе Белый');
-    await tester.scrollUntilVisible(
-      startBtn,
-      120,
-      scrollable: find.byType(Scrollable).first,
-    );
+    final startBtn = find.text('Начать игру');
+    await tester.ensureVisible(startBtn);
+    await tester.pumpAndSettle();
     await tester.tap(startBtn);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));

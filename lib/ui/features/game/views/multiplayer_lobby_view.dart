@@ -11,17 +11,29 @@ import '../../../../domain/models/player.dart';
 import '../../../core/app_theme.dart';
 import '../../../core/widgets/game_ui_kit.dart';
 import '../../../core/widgets/qr_code_view.dart';
+import '../view_models/game_view_model.dart';
 import 'board_map_selector.dart';
+import 'setup_lobby_view.dart';
+
+enum _MultiplayerFlowScreen {
+  modeSelect,
+  sameDeviceSetup,
+  onlineHome,
+  onlineSelectBoard,
+  onlineConfigurePlayers,
+}
 
 class MultiplayerLobbyView extends StatefulWidget {
   const MultiplayerLobbyView({
     super.key,
+    required this.viewModel,
     required this.multiplayerService,
     required this.settingsService,
     required this.onBackToMainMenu,
     this.initialRoomCode,
   });
 
+  final GameViewModel viewModel;
   final MultiplayerService multiplayerService;
   final SettingsService settingsService;
   final VoidCallback onBackToMainMenu;
@@ -36,6 +48,7 @@ class _MultiplayerLobbyViewState extends State<MultiplayerLobbyView> {
   int _initialMaxPlayers = 4;
   bool _createPublicRoom = false;
   GameBoardId _selectedBoardId = GameBoardId.bely;
+  late _MultiplayerFlowScreen _flowScreen;
 
   @override
   void initState() {
@@ -43,14 +56,10 @@ class _MultiplayerLobbyViewState extends State<MultiplayerLobbyView> {
     final hasInvite = widget.initialRoomCode != null &&
         widget.initialRoomCode!.trim().isNotEmpty;
     if (hasInvite) {
+      _flowScreen = _MultiplayerFlowScreen.onlineHome;
       _codeController.text = widget.initialRoomCode!.trim();
-    } else if (widget.multiplayerService.status == MultiplayerStatus.idle) {
-      Future<void>.microtask(() {
-        if (mounted &&
-            widget.multiplayerService.status == MultiplayerStatus.idle) {
-          widget.multiplayerService.startPublicRoomsDiscovery();
-        }
-      });
+    } else {
+      _flowScreen = _MultiplayerFlowScreen.modeSelect;
     }
   }
 
@@ -258,11 +267,32 @@ class _MultiplayerLobbyViewState extends State<MultiplayerLobbyView> {
     if (status == MultiplayerStatus.inLobby ||
         status == MultiplayerStatus.connecting) {
       await widget.multiplayerService.leaveRoom();
+      _flowScreen = _MultiplayerFlowScreen.onlineHome;
       widget.multiplayerService.startPublicRoomsDiscovery();
+      if (mounted) setState(() {});
       return;
     }
     widget.multiplayerService.clearError();
-    widget.onBackToMainMenu();
+    switch (_flowScreen) {
+      case _MultiplayerFlowScreen.modeSelect:
+        widget.onBackToMainMenu();
+      case _MultiplayerFlowScreen.sameDeviceSetup:
+        setState(() => _flowScreen = _MultiplayerFlowScreen.modeSelect);
+      case _MultiplayerFlowScreen.onlineHome:
+        widget.multiplayerService.stopPublicRoomsDiscovery();
+        setState(() => _flowScreen = _MultiplayerFlowScreen.modeSelect);
+      case _MultiplayerFlowScreen.onlineSelectBoard:
+        setState(() => _flowScreen = _MultiplayerFlowScreen.onlineHome);
+      case _MultiplayerFlowScreen.onlineConfigurePlayers:
+        setState(() => _flowScreen = _MultiplayerFlowScreen.onlineSelectBoard);
+    }
+  }
+
+  void _openOnlineHome() {
+    setState(() => _flowScreen = _MultiplayerFlowScreen.onlineHome);
+    if (widget.multiplayerService.status == MultiplayerStatus.idle) {
+      widget.multiplayerService.startPublicRoomsDiscovery();
+    }
   }
 
   String _formatSixDigitCode(String code) {
@@ -281,6 +311,36 @@ class _MultiplayerLobbyViewState extends State<MultiplayerLobbyView> {
       ]),
       builder: (context, _) {
         final mp = widget.multiplayerService;
+        final inActiveRoomFlow = mp.status == MultiplayerStatus.connecting ||
+            mp.status == MultiplayerStatus.inLobby;
+
+        if (!inActiveRoomFlow &&
+            _flowScreen == _MultiplayerFlowScreen.sameDeviceSetup) {
+          return SetupLobbyView(
+            viewModel: widget.viewModel,
+            settingsService: widget.settingsService,
+            mode: LocalGameFormat.sameDevice,
+            stepOneBackLabel: 'Сетевая игра',
+            onBackToMainMenu: () => setState(
+              () => _flowScreen = _MultiplayerFlowScreen.modeSelect,
+            ),
+          );
+        }
+
+        final String backLabel;
+        if (mp.status == MultiplayerStatus.inLobby) {
+          backLabel = 'Покинуть комнату';
+        } else if (mp.status == MultiplayerStatus.connecting) {
+          backLabel = 'Отмена';
+        } else {
+          backLabel = switch (_flowScreen) {
+            _MultiplayerFlowScreen.modeSelect => 'Главное меню',
+            _MultiplayerFlowScreen.sameDeviceSetup => 'Сетевая игра',
+            _MultiplayerFlowScreen.onlineHome => 'Сетевая игра',
+            _MultiplayerFlowScreen.onlineSelectBoard => 'Через Интернет',
+            _MultiplayerFlowScreen.onlineConfigurePlayers => 'Выбор поля',
+          };
+        }
 
         return Scaffold(
           body: Container(
@@ -293,9 +353,7 @@ class _MultiplayerLobbyViewState extends State<MultiplayerLobbyView> {
                     padding: const EdgeInsets.fromLTRB(18, 12, 18, 28),
                     children: <Widget>[
                       SubScreenHeaderBar(
-                        backLabel: mp.status == MultiplayerStatus.inLobby
-                            ? 'Покинуть комнату'
-                            : 'Главное меню',
+                        backLabel: backLabel,
                         onBack: _handleBack,
                         trailing: Container(
                           padding: const EdgeInsets.symmetric(
@@ -336,6 +394,14 @@ class _MultiplayerLobbyViewState extends State<MultiplayerLobbyView> {
                         _buildConnectingCard(mp)
                       else if (mp.status == MultiplayerStatus.inLobby)
                         _buildActiveRoomLobby(context, mp)
+                      else if (_flowScreen == _MultiplayerFlowScreen.modeSelect)
+                        _buildMultiplayerModeSelect()
+                      else if (_flowScreen ==
+                          _MultiplayerFlowScreen.onlineSelectBoard)
+                        _buildOnlineSelectBoardStep()
+                      else if (_flowScreen ==
+                          _MultiplayerFlowScreen.onlineConfigurePlayers)
+                        _buildOnlineConfigurePlayersStep()
                       else
                         _buildCreateOrJoinSelection(context, mp),
                     ],
@@ -379,6 +445,392 @@ class _MultiplayerLobbyViewState extends State<MultiplayerLobbyView> {
     );
   }
 
+  Widget _buildMultiplayerModeSelect() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        const Row(
+          children: <Widget>[
+            CircleAvatar(
+              radius: 24,
+              backgroundColor: Color(0x242DD4BF),
+              child: Icon(
+                Icons.groups_rounded,
+                color: Color(0xFF2DD4BF),
+                size: 27,
+              ),
+            ),
+            SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    'СЕТЕВАЯ ИГРА',
+                    style: TextStyle(
+                      fontSize: 21,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 1.1,
+                    ),
+                  ),
+                  SizedBox(height: 2),
+                  Text(
+                    'Выберите способ игры с друзьями и ИИ (2–6 участников)',
+                    style: TextStyle(color: AppTheme.mutedText, fontSize: 12.8),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 18),
+        GlassPanel(
+          padding: const EdgeInsets.all(16),
+          borderRadius: 24,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              MenuModeCardButton(
+                title: 'На одном устройстве',
+                subtitle:
+                    'Игроки и/или боты ходят по очереди с одного экрана',
+                icon: Icons.devices_rounded,
+                accentColor: AppTheme.gold,
+                badgeText: 'ЛОКАЛЬНО',
+                isPrimaryHero: true,
+                onPressed: () => setState(
+                  () => _flowScreen = _MultiplayerFlowScreen.sameDeviceSetup,
+                ),
+              ),
+              const SizedBox(height: 12),
+              MenuModeCardButton(
+                title: 'Через Интернет',
+                subtitle:
+                    'Онлайн-комната по 6-значному коду, QR или открытые комнаты',
+                icon: Icons.public_rounded,
+                accentColor: const Color(0xFF2DD4BF),
+                badgeText: 'ОНЛАЙН',
+                onPressed: _openOnlineHome,
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildOnlineSelectBoardStep() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        const Row(
+          children: <Widget>[
+            CircleAvatar(
+              radius: 24,
+              backgroundColor: Color(0x2638BDF8),
+              child: Icon(
+                Icons.map_rounded,
+                size: 27,
+                color: AppTheme.goldLight,
+              ),
+            ),
+            SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    'Выбор игрового поля',
+                    style: TextStyle(
+                      fontSize: 20.5,
+                      fontWeight: FontWeight.w900,
+                      color: AppTheme.ivory,
+                    ),
+                  ),
+                  SizedBox(height: 2),
+                  Text(
+                    'Шаг 1 из 2 • Выберите город для онлайн-комнаты',
+                    style: TextStyle(
+                      color: AppTheme.mutedText,
+                      fontSize: 12.8,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        GlassPanel(
+          padding: const EdgeInsets.all(18),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              const Text(
+                'Доступные города',
+                style: TextStyle(
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w800,
+                  color: AppTheme.goldLight,
+                ),
+              ),
+              const SizedBox(height: 10),
+              BoardMapSelector(
+                selectedBoardId: _selectedBoardId,
+                expanded: true,
+                onBoardSelected: (id) => setState(() => _selectedBoardId = id),
+              ),
+              const SizedBox(height: 18),
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: GameActionButton(
+                      label: 'Назад',
+                      icon: Icons.arrow_back_rounded,
+                      variant: GameButtonVariant.secondary,
+                      expand: true,
+                      onPressed: () => setState(
+                        () => _flowScreen = _MultiplayerFlowScreen.onlineHome,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    flex: 2,
+                    child: GameActionButton(
+                      label: 'Далее',
+                      icon: Icons.arrow_forward_rounded,
+                      variant: GameButtonVariant.primary,
+                      expand: true,
+                      onPressed: () => setState(
+                        () => _flowScreen =
+                            _MultiplayerFlowScreen.onlineConfigurePlayers,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildOnlineConfigurePlayersStep() {
+    final selectedBoard = GameBoardPreset.byId(_selectedBoardId);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Row(
+          children: <Widget>[
+            const CircleAvatar(
+              radius: 24,
+              backgroundColor: Color(0x2638BDF8),
+              child: Icon(
+                Icons.groups_rounded,
+                size: 27,
+                color: AppTheme.goldLight,
+              ),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  const Text(
+                    'Настройка количества игроков',
+                    style: TextStyle(
+                      fontSize: 20.5,
+                      fontWeight: FontWeight.w900,
+                      color: AppTheme.ivory,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    'Шаг 2 из 2 • Поле: ${selectedBoard.cityTitle}',
+                    style: const TextStyle(
+                      color: AppTheme.mutedText,
+                      fontSize: 12.8,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        GlassPanel(
+          highlighted: true,
+          accentColor: AppTheme.gold,
+          padding: const EdgeInsets.all(18),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                decoration: BoxDecoration(
+                  color: AppTheme.gold.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: AppTheme.gold.withValues(alpha: 0.35),
+                  ),
+                ),
+                child: Row(
+                  children: <Widget>[
+                    Icon(selectedBoard.icon, size: 18, color: AppTheme.goldLight),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Игровое поле: ${selectedBoard.cityTitle}',
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w800,
+                          color: AppTheme.ivory,
+                        ),
+                      ),
+                    ),
+                    TextButton(
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                      ),
+                      onPressed: () => setState(
+                        () => _flowScreen =
+                            _MultiplayerFlowScreen.onlineSelectBoard,
+                      ),
+                      child: const Text(
+                        'Сменить',
+                        style: TextStyle(fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+              Row(
+                children: <Widget>[
+                  const Text(
+                    'Макс. игроков:',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 13.5,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: SegmentedButton<int>(
+                      showSelectedIcon: false,
+                      segments: const <ButtonSegment<int>>[
+                        ButtonSegment<int>(value: 2, label: Text('2')),
+                        ButtonSegment<int>(value: 3, label: Text('3')),
+                        ButtonSegment<int>(value: 4, label: Text('4')),
+                        ButtonSegment<int>(value: 5, label: Text('5')),
+                        ButtonSegment<int>(value: 6, label: Text('6')),
+                      ],
+                      selected: <int>{_initialMaxPlayers},
+                      onSelectionChanged: (sel) {
+                        setState(() => _initialMaxPlayers = sel.first);
+                      },
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              InkWell(
+                borderRadius: BorderRadius.circular(12),
+                onTap: () =>
+                    setState(() => _createPublicRoom = !_createPublicRoom),
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                  decoration: BoxDecoration(
+                    color: _createPublicRoom
+                        ? AppTheme.emeraldLight.withValues(alpha: 0.14)
+                        : AppTheme.surfaceElevated,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: _createPublicRoom
+                          ? AppTheme.emeraldLight.withValues(alpha: 0.55)
+                          : Colors.white12,
+                    ),
+                  ),
+                  child: Row(
+                    children: <Widget>[
+                      SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: Checkbox(
+                          value: _createPublicRoom,
+                          activeColor: AppTheme.emeraldLight,
+                          onChanged: (val) => setState(
+                            () => _createPublicRoom = val ?? false,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      const Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text(
+                              'Открытая комната',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w800,
+                                color: AppTheme.ivory,
+                              ),
+                            ),
+                            Text(
+                              'Показывать в списке открытых комнат для быстрой игры',
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: AppTheme.mutedText,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: GameActionButton(
+                      label: 'Назад',
+                      icon: Icons.arrow_back_rounded,
+                      variant: GameButtonVariant.secondary,
+                      expand: true,
+                      onPressed: () => setState(
+                        () => _flowScreen =
+                            _MultiplayerFlowScreen.onlineSelectBoard,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    flex: 2,
+                    child: GameActionButton(
+                      label: 'Создать игру',
+                      icon: Icons.meeting_room_rounded,
+                      variant: GameButtonVariant.primary,
+                      expand: true,
+                      onPressed: _handleCreateRoom,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _buildCreateOrJoinSelection(
     BuildContext context,
     MultiplayerService mp,
@@ -403,7 +855,7 @@ class _MultiplayerLobbyViewState extends State<MultiplayerLobbyView> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
                   Text(
-                    'СЕТЕВАЯ ИГРА',
+                    'ЧЕРЕЗ ИНТЕРНЕТ',
                     style: TextStyle(
                       fontSize: 21,
                       fontWeight: FontWeight.w900,
@@ -412,7 +864,7 @@ class _MultiplayerLobbyViewState extends State<MultiplayerLobbyView> {
                   ),
                   SizedBox(height: 2),
                   Text(
-                    'Играйте с друзьями по 6-значному коду со смартфонов и ПК',
+                    'Создайте комнату или подключитесь по 6-значному коду',
                     style: TextStyle(color: AppTheme.mutedText, fontSize: 12.8),
                   ),
                 ],
@@ -482,7 +934,7 @@ class _MultiplayerLobbyViewState extends State<MultiplayerLobbyView> {
               ),
               const SizedBox(height: 6),
               const Text(
-                'Вы получите 6-значный код для друзей и сможете добавить ИИ-ботов на свободные места.',
+                'Выберите игровое поле, число участников (2–6) и получите 6-значный код для друзей и ИИ-ботов.',
                 style: TextStyle(
                   color: AppTheme.mutedText,
                   fontSize: 12.8,
@@ -490,105 +942,14 @@ class _MultiplayerLobbyViewState extends State<MultiplayerLobbyView> {
                 ),
               ),
               const SizedBox(height: 12),
-              BoardMapSelector(
-                selectedBoardId: _selectedBoardId,
-                onBoardSelected: (id) => setState(() => _selectedBoardId = id),
-              ),
-              const SizedBox(height: 12),
-              Row(
-                children: <Widget>[
-                  const Text(
-                    'Макс. игроков:',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w800,
-                      fontSize: 13.5,
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: SegmentedButton<int>(
-                      showSelectedIcon: false,
-                      segments: const <ButtonSegment<int>>[
-                        ButtonSegment<int>(value: 2, label: Text('2')),
-                        ButtonSegment<int>(value: 3, label: Text('3')),
-                        ButtonSegment<int>(value: 4, label: Text('4')),
-                        ButtonSegment<int>(value: 5, label: Text('5')),
-                        ButtonSegment<int>(value: 6, label: Text('6')),
-                      ],
-                      selected: <int>{_initialMaxPlayers},
-                      onSelectionChanged: (sel) {
-                        setState(() => _initialMaxPlayers = sel.first);
-                      },
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              InkWell(
-                borderRadius: BorderRadius.circular(12),
-                onTap: () =>
-                    setState(() => _createPublicRoom = !_createPublicRoom),
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-                  decoration: BoxDecoration(
-                    color: _createPublicRoom
-                        ? AppTheme.emeraldLight.withValues(alpha: 0.14)
-                        : AppTheme.surfaceElevated,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: _createPublicRoom
-                          ? AppTheme.emeraldLight.withValues(alpha: 0.55)
-                          : Colors.white12,
-                    ),
-                  ),
-                  child: Row(
-                    children: <Widget>[
-                      SizedBox(
-                        width: 22,
-                        height: 22,
-                        child: Checkbox(
-                          value: _createPublicRoom,
-                          activeColor: AppTheme.emeraldLight,
-                          onChanged: (val) => setState(
-                            () => _createPublicRoom = val ?? false,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      const Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: <Widget>[
-                            Text(
-                              'Открытая комната',
-                              style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w800,
-                                color: AppTheme.ivory,
-                              ),
-                            ),
-                            Text(
-                              'Показывать в списке открытых комнат для быстрой игры',
-                              style: TextStyle(
-                                fontSize: 11,
-                                color: AppTheme.mutedText,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(height: 12),
               GameActionButton(
                 label: 'Создать игру',
-                icon: Icons.meeting_room_rounded,
+                icon: Icons.arrow_forward_rounded,
                 variant: GameButtonVariant.primary,
                 expand: true,
-                onPressed: _handleCreateRoom,
+                onPressed: () => setState(
+                  () => _flowScreen = _MultiplayerFlowScreen.onlineSelectBoard,
+                ),
               ),
             ],
           ),
