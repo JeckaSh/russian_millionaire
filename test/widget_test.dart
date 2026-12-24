@@ -600,10 +600,11 @@ void main() {
     );
     await tester.pump();
 
-    // 1. Main Menu has active "Сетевая игра", "Одиночная игра", "Настройки", "Правила"
+    // 1. Main Menu has active "Сетевая игра", "Одиночная игра", "Генератор полей", "Настройки", "Правила"
     expect(find.text('РУССКИЙ МИЛЛИОНЕР'), findsOneWidget);
     expect(find.text('Одиночная игра'), findsOneWidget);
     expect(find.text('Сетевая игра'), findsOneWidget);
+    expect(find.text('Генератор полей'), findsOneWidget);
     expect(find.text('Настройки'), findsOneWidget);
     expect(find.text('Правила'), findsOneWidget);
 
@@ -647,6 +648,9 @@ void main() {
     expect(find.text('Присоединиться к комнате'), findsOneWidget);
 
     await tester.tap(find.text('Создать игру'));
+    await tester.pumpAndSettle();
+    expect(find.text('Выбор типа поля'), findsOneWidget);
+    await tester.tap(find.text('Классические поля'));
     await tester.pumpAndSettle();
     expect(find.text('Выбор игрового поля'), findsOneWidget);
     await tester.tap(find.text('Далее'));
@@ -724,8 +728,14 @@ void main() {
     await tester.pumpWidget(BelyMonopolyApp(viewModel: vm));
     await tester.pump();
 
-    // Open Single-Player setup from Main Menu (Step 1: Board selection)
+    // Open Single-Player setup from Main Menu (Category -> Board -> Players)
     await tester.tap(find.text('Одиночная игра'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Выбор типа поля'), findsOneWidget);
+    expect(find.text('Классические поля'), findsOneWidget);
+    expect(find.text('Пользовательские поля'), findsOneWidget);
+    await tester.tap(find.text('Классические поля'));
     await tester.pumpAndSettle();
 
     expect(find.text('Выбор игрового поля'), findsOneWidget);
@@ -749,10 +759,16 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Назад'));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('Назад'));
+    await tester.pumpAndSettle();
 
     await tester.tap(find.text('Сетевая игра'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('На одном устройстве'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Классические поля'), findsOneWidget);
+    await tester.tap(find.text('Классические поля'));
     await tester.pumpAndSettle();
 
     expect(find.text('Выбор игрового поля'), findsOneWidget);

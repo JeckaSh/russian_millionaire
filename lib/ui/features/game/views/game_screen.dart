@@ -1,6 +1,7 @@
 import 'package:flame/game.dart';
 import 'package:flutter/material.dart';
 
+import '../../../../data/services/custom_board_service.dart';
 import '../../../../data/services/multiplayer_service.dart';
 import '../../../../data/services/pwa_install_service.dart';
 import '../../../../data/services/room_invite_helper.dart';
@@ -15,6 +16,7 @@ import '../../../core/widgets/qr_code_view.dart';
 import '../flame/bely_monopoly_game.dart';
 import '../view_models/game_view_model.dart';
 import 'auction_overlay.dart';
+import 'board_constructor_view.dart';
 import 'chronicle_sheet.dart';
 import 'console_banner_overlay.dart';
 import 'main_menu_view.dart';
@@ -34,6 +36,7 @@ enum _MenuSection {
   mainMenu,
   singlePlayer,
   multiplayer,
+  constructor,
   settings,
 }
 
@@ -44,6 +47,7 @@ class GameScreen extends StatefulWidget {
     required this.pwaService,
     required this.settingsService,
     required this.multiplayerService,
+    this.customBoardService,
     this.initialInviteRoomCode,
   });
 
@@ -51,6 +55,7 @@ class GameScreen extends StatefulWidget {
   final PwaInstallService pwaService;
   final SettingsService settingsService;
   final MultiplayerService multiplayerService;
+  final CustomBoardService? customBoardService;
   final String? initialInviteRoomCode;
 
   @override
@@ -59,12 +64,19 @@ class GameScreen extends StatefulWidget {
 
 class _GameScreenState extends State<GameScreen> {
   late final BelyMonopolyGame _flameGame;
+  late final CustomBoardService _customBoardService;
+  late final bool _ownsCustomBoardService;
   _MenuSection _section = _MenuSection.mainMenu;
   bool _handledInitialInviteRoute = false;
 
   @override
   void initState() {
     super.initState();
+    _ownsCustomBoardService = widget.customBoardService == null;
+    _customBoardService = widget.customBoardService ?? CustomBoardService();
+    if (_ownsCustomBoardService) {
+      _customBoardService.initialize();
+    }
     _flameGame = BelyMonopolyGame(
       viewModel: widget.viewModel,
       settingsService: widget.settingsService,
@@ -83,6 +95,9 @@ class _GameScreenState extends State<GameScreen> {
   void dispose() {
     widget.viewModel.pauseTimersOnScreenDispose();
     widget.multiplayerService.pauseTimersOnScreenDispose();
+    if (_ownsCustomBoardService) {
+      _customBoardService.dispose();
+    }
     super.dispose();
   }
 
@@ -125,12 +140,20 @@ class _GameScreenState extends State<GameScreen> {
               settingsService: widget.settingsService,
               onBack: () => setState(() => _section = _MenuSection.mainMenu),
             );
+          } else if (_section == _MenuSection.constructor) {
+            menuScreen = BoardConstructorView(
+              customBoardService: _customBoardService,
+              onBack: () => setState(() => _section = _MenuSection.mainMenu),
+            );
           } else if (_section == _MenuSection.multiplayer) {
             menuScreen = MultiplayerLobbyView(
               viewModel: widget.viewModel,
               multiplayerService: widget.multiplayerService,
               settingsService: widget.settingsService,
+              customBoardService: _customBoardService,
               initialRoomCode: widget.initialInviteRoomCode,
+              onOpenConstructor: () =>
+                  setState(() => _section = _MenuSection.constructor),
               onBackToMainMenu: () => setState(() {
                 _handledInitialInviteRoute = true;
                 _section = _MenuSection.mainMenu;
@@ -140,6 +163,9 @@ class _GameScreenState extends State<GameScreen> {
             menuScreen = SetupLobbyView(
               viewModel: widget.viewModel,
               settingsService: widget.settingsService,
+              customBoardService: _customBoardService,
+              onOpenConstructor: () =>
+                  setState(() => _section = _MenuSection.constructor),
               onBackToMainMenu: () =>
                   setState(() => _section = _MenuSection.mainMenu),
             );
@@ -155,6 +181,8 @@ class _GameScreenState extends State<GameScreen> {
                   setState(() => _section = _MenuSection.singlePlayer),
               onMultiplayer: () =>
                   setState(() => _section = _MenuSection.multiplayer),
+              onOpenConstructor: () =>
+                  setState(() => _section = _MenuSection.constructor),
               onOpenSettings: () =>
                   setState(() => _section = _MenuSection.settings),
             );
@@ -246,7 +274,7 @@ class _GameScreenState extends State<GameScreen> {
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
-                  'РУССКИЙ МИЛЛИОНЕР • ${vm.selectedBoardPreset.cityTitle} • Комната #$code • Круг ${vm.turnNumber}',
+                  'РУССКИЙ МИЛЛИОНЕР • ${vm.activeBoardTitle} • Комната #$code • Круг ${vm.turnNumber}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
@@ -741,8 +769,8 @@ class _GameScreenState extends State<GameScreen> {
                 ),
                 Text(
                   widget.viewModel.isMultiplayer
-                      ? '${widget.viewModel.selectedBoardPreset.cityTitle} • Комната #${widget.viewModel.roomCode} • Круг ${widget.viewModel.turnNumber}'
-                      : '${widget.viewModel.selectedBoardPreset.cityTitle} • Круг ${widget.viewModel.turnNumber}',
+                      ? '${widget.viewModel.activeBoardTitle} • Комната #${widget.viewModel.roomCode} • Круг ${widget.viewModel.turnNumber}'
+                      : '${widget.viewModel.activeBoardTitle} • Круг ${widget.viewModel.turnNumber}',
                   style: const TextStyle(
                     color: AppTheme.mutedText,
                     fontSize: 12,
@@ -2214,9 +2242,7 @@ class _GameScreenState extends State<GameScreen> {
                     ),
                     const SizedBox(width: 7),
                     Text(
-                      card.deck
-                          .titleFor(widget.viewModel.selectedBoardId)
-                          .toUpperCase(),
+                      widget.viewModel.deckTitleFor(card.deck).toUpperCase(),
                       style: TextStyle(
                         color: accent,
                         fontWeight: FontWeight.w900,

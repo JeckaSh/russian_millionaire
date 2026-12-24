@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../../../../data/services/custom_board_service.dart';
 import '../../../../data/services/settings_service.dart';
+import '../../../../domain/models/custom_board_map.dart';
 import '../../../../domain/models/game_board_map.dart';
 import '../../../../domain/models/player.dart';
 import '../../../core/app_theme.dart';
@@ -15,6 +17,7 @@ enum LocalGameFormat {
 }
 
 enum _SetupStep {
+  selectCategory,
   selectBoard,
   configurePlayers,
 }
@@ -38,14 +41,18 @@ class SetupLobbyView extends StatefulWidget {
     super.key,
     required this.viewModel,
     required this.settingsService,
+    required this.customBoardService,
     required this.onBackToMainMenu,
+    this.onOpenConstructor,
     this.mode = LocalGameFormat.singlePlayer,
     this.stepOneBackLabel = 'Главное меню',
   });
 
   final GameViewModel viewModel;
   final SettingsService settingsService;
+  final CustomBoardService customBoardService;
   final VoidCallback onBackToMainMenu;
+  final VoidCallback? onOpenConstructor;
   final LocalGameFormat mode;
   final String stepOneBackLabel;
 
@@ -74,8 +81,10 @@ class _SetupLobbyViewState extends State<SetupLobbyView> {
     'Технопарк Нача',
   ];
 
-  _SetupStep _step = _SetupStep.selectBoard;
+  _SetupStep _step = _SetupStep.selectCategory;
+  BoardCategory _boardCategory = BoardCategory.classic;
   GameBoardId _selectedBoardId = GameBoardId.bely;
+  String? _selectedCustomBoardId;
 
   // Single-player state: 1 human + 1..5 bots
   late final TextEditingController _heroNameController;
@@ -267,16 +276,46 @@ class _SetupLobbyViewState extends State<SetupLobbyView> {
       );
     }
 
+    final CustomBoardMap? selectedCustom = _boardCategory == BoardCategory.custom
+        ? widget.customBoardService.boardById(_selectedCustomBoardId)
+        : null;
+
     widget.viewModel.startNewGame(
       configs,
       passDeviceHandoff: widget.mode == LocalGameFormat.sameDevice &&
           _passDeviceHandoffEnabled,
       boardId: _selectedBoardId,
+      customBoard: selectedCustom,
     );
+  }
+
+  String get _activeBoardTitle {
+    if (_boardCategory == BoardCategory.custom) {
+      final custom =
+          widget.customBoardService.boardById(_selectedCustomBoardId);
+      if (custom != null) return custom.cityTitle;
+    }
+    return GameBoardPreset.byId(_selectedBoardId).cityTitle;
+  }
+
+  void _selectCategory(BoardCategory category) {
+    setState(() {
+      _boardCategory = category;
+      if (category == BoardCategory.custom) {
+        final boards = widget.customBoardService.boards;
+        if (boards.isNotEmpty &&
+            widget.customBoardService.boardById(_selectedCustomBoardId) ==
+                null) {
+          _selectedCustomBoardId = boards.first.id;
+        }
+      }
+      _step = _SetupStep.selectBoard;
+    });
   }
 
   @override
   Widget build(BuildContext context) {
+    final isCategoryStep = _step == _SetupStep.selectCategory;
     final isBoardStep = _step == _SetupStep.selectBoard;
 
     return Scaffold(
@@ -286,37 +325,48 @@ class _SetupLobbyViewState extends State<SetupLobbyView> {
           child: Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 640),
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(18, 12, 18, 28),
-                children: <Widget>[
-                  SubScreenHeaderBar(
-                    backLabel: isBoardStep
-                        ? widget.stepOneBackLabel
-                        : 'Выбор поля',
-                    onBack: isBoardStep
-                        ? widget.onBackToMainMenu
-                        : () => setState(() => _step = _SetupStep.selectBoard),
-                    trailing: TextButton.icon(
-                      onPressed: () => showRulesGuideSheet(context),
-                      icon: const Icon(Icons.help_outline_rounded, size: 18),
-                      label: const Text('Правила'),
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  _buildHeader(isBoardStep: isBoardStep),
-                  const SizedBox(height: 16),
-                  if (isBoardStep &&
-                      widget.viewModel.hasSavedSession) ...<Widget>[
-                    _buildResumeCard(),
-                    const SizedBox(height: 14),
-                  ],
-                  if (isBoardStep)
-                    _buildBoardSelectionCard()
-                  else
-                    _buildPlayersSetupCard(),
-                  const SizedBox(height: 14),
-                  _buildCityHighlightsCard(),
-                ],
+              child: ListenableBuilder(
+                listenable: widget.customBoardService,
+                builder: (context, _) {
+                  return ListView(
+                    padding: const EdgeInsets.fromLTRB(18, 12, 18, 28),
+                    children: <Widget>[
+                      SubScreenHeaderBar(
+                        backLabel: isCategoryStep
+                            ? widget.stepOneBackLabel
+                            : (isBoardStep ? 'Категория полей' : 'Выбор поля'),
+                        onBack: isCategoryStep
+                            ? widget.onBackToMainMenu
+                            : () => setState(() {
+                                  _step = isBoardStep
+                                      ? _SetupStep.selectCategory
+                                      : _SetupStep.selectBoard;
+                                }),
+                        trailing: TextButton.icon(
+                          onPressed: () => showRulesGuideSheet(context),
+                          icon: const Icon(Icons.help_outline_rounded, size: 18),
+                          label: const Text('Правила'),
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      _buildHeader(),
+                      const SizedBox(height: 16),
+                      if (isCategoryStep &&
+                          widget.viewModel.hasSavedSession) ...<Widget>[
+                        _buildResumeCard(),
+                        const SizedBox(height: 14),
+                      ],
+                      if (isCategoryStep)
+                        _buildCategorySelectionCard()
+                      else if (isBoardStep)
+                        _buildBoardSelectionCard()
+                      else
+                        _buildPlayersSetupCard(),
+                      const SizedBox(height: 14),
+                      _buildCityHighlightsCard(),
+                    ],
+                  );
+                },
               ),
             ),
           ),
@@ -325,15 +375,34 @@ class _SetupLobbyViewState extends State<SetupLobbyView> {
     );
   }
 
-  Widget _buildHeader({required bool isBoardStep}) {
-    final selectedBoard = GameBoardPreset.byId(_selectedBoardId);
+  Widget _buildHeader() {
+    final (IconData icon, String title, String subtitle) = switch (_step) {
+      _SetupStep.selectCategory => (
+          Icons.category_rounded,
+          'Выбор типа поля',
+          'Классические города или собственные поля из Конструктора',
+        ),
+      _SetupStep.selectBoard => (
+          Icons.map_rounded,
+          'Выбор игрового поля',
+          _boardCategory == BoardCategory.custom
+              ? 'Шаг 1 из 2 • Выберите пользовательское поле'
+              : 'Шаг 1 из 2 • Выберите город для новой партии',
+        ),
+      _SetupStep.configurePlayers => (
+          Icons.groups_rounded,
+          'Настройка количества игроков',
+          'Шаг 2 из 2 • Поле: $_activeBoardTitle (до $maxPlayers игроков)',
+        ),
+    };
+
     return Row(
       children: <Widget>[
         CircleAvatar(
           radius: 24,
           backgroundColor: const Color(0x2638BDF8),
           child: Icon(
-            isBoardStep ? Icons.map_rounded : Icons.groups_rounded,
+            icon,
             size: 27,
             color: AppTheme.goldLight,
           ),
@@ -344,9 +413,7 @@ class _SetupLobbyViewState extends State<SetupLobbyView> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
               Text(
-                isBoardStep
-                    ? 'Выбор игрового поля'
-                    : 'Настройка количества игроков',
+                title,
                 style: const TextStyle(
                   fontSize: 20.5,
                   fontWeight: FontWeight.w900,
@@ -355,9 +422,7 @@ class _SetupLobbyViewState extends State<SetupLobbyView> {
               ),
               const SizedBox(height: 2),
               Text(
-                isBoardStep
-                    ? 'Шаг 1 из 2 • Выберите город для новой партии'
-                    : 'Шаг 2 из 2 • Поле: ${selectedBoard.cityTitle} (до $maxPlayers игроков)',
+                subtitle,
                 style: const TextStyle(
                   color: AppTheme.mutedText,
                   fontSize: 12.8,
@@ -367,6 +432,30 @@ class _SetupLobbyViewState extends State<SetupLobbyView> {
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildCategorySelectionCard() {
+    return GlassPanel(
+      padding: const EdgeInsets.all(18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          BoardCategorySelector(
+            customBoardsCount: widget.customBoardService.boards.length,
+            onSelectClassic: () => _selectCategory(BoardCategory.classic),
+            onSelectCustom: () => _selectCategory(BoardCategory.custom),
+          ),
+          const SizedBox(height: 16),
+          GameActionButton(
+            label: 'Назад',
+            icon: Icons.arrow_back_rounded,
+            variant: GameButtonVariant.secondary,
+            expand: true,
+            onPressed: widget.onBackToMainMenu,
+          ),
+        ],
+      ),
     );
   }
 
@@ -421,25 +510,39 @@ class _SetupLobbyViewState extends State<SetupLobbyView> {
   }
 
   Widget _buildBoardSelectionCard() {
+    final isCustom = _boardCategory == BoardCategory.custom;
+    final customBoards = widget.customBoardService.boards;
+    final canProceed = !isCustom ||
+        widget.customBoardService.boardById(_selectedCustomBoardId) != null;
+
     return GlassPanel(
       padding: const EdgeInsets.all(18),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          const Text(
-            'Доступные города',
-            style: TextStyle(
+          Text(
+            isCustom ? 'Пользовательские поля' : 'Доступные города',
+            style: const TextStyle(
               fontSize: 14.5,
               fontWeight: FontWeight.w800,
               color: AppTheme.goldLight,
             ),
           ),
           const SizedBox(height: 10),
-          BoardMapSelector(
-            selectedBoardId: _selectedBoardId,
-            expanded: true,
-            onBoardSelected: (id) => setState(() => _selectedBoardId = id),
-          ),
+          if (isCustom)
+            CustomBoardListSelector(
+              boards: customBoards,
+              selectedCustomBoardId: _selectedCustomBoardId,
+              onBoardSelected: (b) =>
+                  setState(() => _selectedCustomBoardId = b.id),
+              onOpenConstructor: widget.onOpenConstructor,
+            )
+          else
+            BoardMapSelector(
+              selectedBoardId: _selectedBoardId,
+              expanded: true,
+              onBoardSelected: (id) => setState(() => _selectedBoardId = id),
+            ),
           const SizedBox(height: 18),
           Row(
             children: <Widget>[
@@ -449,7 +552,8 @@ class _SetupLobbyViewState extends State<SetupLobbyView> {
                   icon: Icons.arrow_back_rounded,
                   variant: GameButtonVariant.secondary,
                   expand: true,
-                  onPressed: widget.onBackToMainMenu,
+                  onPressed: () =>
+                      setState(() => _step = _SetupStep.selectCategory),
                 ),
               ),
               const SizedBox(width: 10),
@@ -460,8 +564,10 @@ class _SetupLobbyViewState extends State<SetupLobbyView> {
                   icon: Icons.arrow_forward_rounded,
                   variant: GameButtonVariant.primary,
                   expand: true,
-                  onPressed: () =>
-                      setState(() => _step = _SetupStep.configurePlayers),
+                  onPressed: canProceed
+                      ? () =>
+                          setState(() => _step = _SetupStep.configurePlayers)
+                      : null,
                 ),
               ),
             ],
@@ -487,11 +593,17 @@ class _SetupLobbyViewState extends State<SetupLobbyView> {
             ),
             child: Row(
               children: <Widget>[
-                Icon(selectedBoard.icon, size: 18, color: AppTheme.goldLight),
+                Icon(
+                  _boardCategory == BoardCategory.custom
+                      ? Icons.design_services_rounded
+                      : selectedBoard.icon,
+                  size: 18,
+                  color: AppTheme.goldLight,
+                ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    'Игровое поле: ${selectedBoard.cityTitle}',
+                    'Игровое поле: $_activeBoardTitle',
                     style: const TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w800,

@@ -1,19 +1,26 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
+import 'dart:ui';
 
 import 'package:flame/components.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:white_city_monopoly/data/services/custom_board_service.dart';
 import 'package:white_city_monopoly/data/services/multiplayer_service.dart';
 import 'package:white_city_monopoly/data/services/pwa_install_service.dart';
 import 'package:white_city_monopoly/data/services/room_transport.dart';
 import 'package:white_city_monopoly/data/services/settings_service.dart';
+import 'package:white_city_monopoly/data/services/themed_board_generator.dart';
+import 'package:white_city_monopoly/domain/models/event_card.dart';
 import 'package:white_city_monopoly/domain/models/game_board_map.dart';
 import 'package:white_city_monopoly/domain/models/player.dart';
 import 'package:white_city_monopoly/domain/models/trade_and_auction_models.dart';
 import 'package:white_city_monopoly/main.dart';
 import 'package:white_city_monopoly/ui/features/game/flame/bely_monopoly_game.dart';
 import 'package:white_city_monopoly/ui/features/game/view_models/game_view_model.dart';
+import 'package:white_city_monopoly/ui/features/game/views/board_constructor_view.dart';
 
 void main() {
   setUp(() {
@@ -387,10 +394,12 @@ void main() {
       await tester.tap(find.text('Вернуться в главное меню'));
       await tester.pumpAndSettle();
 
-      // 2. Open Same-Device setup via Сетевая игра -> На одном устройстве -> Далее, start match!
+      // 2. Open Same-Device setup via Сетевая игра -> На одном устройстве -> Классические поля -> Далее, start match!
       await tester.tap(find.text('Сетевая игра'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('На одном устройстве'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Классические поля'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Далее'));
       await tester.pumpAndSettle();
@@ -483,8 +492,13 @@ void main() {
       await tester.tap(find.text('Понятно, к игре'));
       await tester.pumpAndSettle();
 
-      // 2. Single-player setup opens Step 1 (Board selection with Назад / Далее)
+      // 2. Single-player setup opens Category (Классические / Пользовательские) -> Step 1 (Board)
       await tester.tap(find.text('Одиночная игра'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Классические поля'), findsOneWidget);
+      expect(find.text('Пользовательские поля'), findsOneWidget);
+      await tester.tap(find.text('Классические поля'));
       await tester.pumpAndSettle();
 
       expect(find.text('Выбор игрового поля'), findsOneWidget);
@@ -507,16 +521,20 @@ void main() {
       expect(find.text('Назад'), findsOneWidget);
       expect(find.text('Начать игру'), findsOneWidget);
 
-      // Step 2 "Назад" returns to Step 1, and Step 1 "Назад" returns to Main Menu
+      // Step 2 "Назад" returns to Step 1, Step 1 "Назад" -> Category, Category "Назад" -> Main Menu
       await tester.tap(find.text('Назад'));
       await tester.pumpAndSettle();
       expect(find.text('Выбор игрового поля'), findsOneWidget);
 
       await tester.tap(find.text('Назад'));
       await tester.pumpAndSettle();
+      expect(find.text('Выбор типа поля'), findsOneWidget);
+
+      await tester.tap(find.text('Назад'));
+      await tester.pumpAndSettle();
       expect(find.text('РУССКИЙ МИЛЛИОНЕР'), findsOneWidget);
 
-      // 3. Multiplayer lobby: "На одном устройстве" / "Через Интернет" -> Moscow Board -> Players -> Room
+      // 3. Multiplayer lobby: "На одном устройстве" / "Через Интернет" -> Category -> Moscow Board -> Players -> Room
       await tester.tap(find.text('Сетевая игра'));
       await tester.pumpAndSettle();
 
@@ -526,6 +544,11 @@ void main() {
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('Создать игру'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Классические поля'), findsOneWidget);
+      expect(find.text('Пользовательские поля'), findsOneWidget);
+      await tester.tap(find.text('Классические поля'));
       await tester.pumpAndSettle();
 
       expect(find.text('Выбор игрового поля'), findsOneWidget);
@@ -614,6 +637,8 @@ void main() {
 
       await tester.tap(find.text('Одиночная игра'));
       await tester.pumpAndSettle();
+      await tester.tap(find.text('Классические поля'));
+      await tester.pumpAndSettle();
       expect(find.text('Установить на телефон (PWA)'), findsNothing);
       expect(find.text('Установить как приложение на телефон'), findsNothing);
 
@@ -627,6 +652,343 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
 
       expect(find.byTooltip('Установить PWA'), findsNothing);
+    });
+
+    testWidgets(
+        'Board Generator creates themed board from keywords and works in Single-Player',
+        (tester) async {
+      tester.view.physicalSize = const Size(430, 932);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final customService = CustomBoardService();
+      await customService.initialize();
+      final hub = InMemoryRoomTransportHub();
+      final vm = GameViewModel(
+        enableAnimations: false,
+        enableTurnOrderRollOff: false,
+      );
+      final mp = MultiplayerService(
+        transportFactory: hub.createTransport,
+        random: Random(77),
+      )..attachViewModel(vm);
+      addTearDown(() {
+        customService.dispose();
+        mp.dispose();
+        vm.dispose();
+      });
+
+      await tester.pumpWidget(
+        RussianMillionaireApp(
+          viewModel: vm,
+          multiplayerService: mp,
+          customBoardService: customService,
+        ),
+      );
+      await tester.pump();
+
+      // 1. Open Генератор полей from Main Menu, enter keywords "космос марс", generate & save
+      await tester.tap(find.text('Генератор полей'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Сгенерировать новое поле'));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField).first, 'космос марс');
+      final genBtn = find.text('Сгенерировать через ИИ');
+      await tester.ensureVisible(genBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(genBtn);
+      await tester.pumpAndSettle();
+
+      final saveBtn = find.text('Сохранить поле');
+      await tester.ensureVisible(saveBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(saveBtn);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Орбита-Сити'), findsOneWidget);
+      expect(customService.boards.length, equals(1));
+      expect(customService.boards.first.styleKeywords, equals('космос марс'));
+
+      await tester.tap(find.text('Главное меню'));
+      await tester.pumpAndSettle();
+
+      // 2. Single-player -> Пользовательские поля -> Орбита-Сити -> Далее -> Начать игру
+      await tester.tap(find.text('Одиночная игра'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Пользовательские поля'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Орбита-Сити'), findsOneWidget);
+      await tester.tap(find.text('Далее'));
+      await tester.pumpAndSettle();
+      expect(find.text('Игровое поле: Орбита-Сити'), findsOneWidget);
+
+      final startBtn = find.text('Начать игру');
+      await tester.ensureVisible(startBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(startBtn);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      expect(vm.activeBoardTitle, equals('Орбита-Сити'));
+      expect(vm.tiles[1].name, equals('Лунный кратер'));
+      expect(vm.tiles[2].name, equals('Фонд орбиты'));
+      expect(vm.tiles[7].name, equals('Бортовой журнал'));
+      expect(vm.tiles[39].name, equals('Империя Солнца'));
+
+      // Verify Flame board component renders custom center city map & emblem cleanly
+      final game = BelyMonopolyGame(
+        viewModel: vm,
+        settingsService: SettingsService(),
+        onInspectTile: (_) {},
+      );
+      game.onGameResize(Vector2(600, 600));
+      await game.onLoad();
+      game.onMount();
+      final recorder = PictureRecorder();
+      game.render(Canvas(recorder));
+      recorder.endRecording().dispose();
+    });
+
+    test(
+        'ThemedBoardGenerator.generateWithAi parses AI board & event cards and falls back cleanly when offline',
+        () async {
+      const generator = ThemedBoardGenerator();
+      final mockPayload = jsonEncode(<String, dynamic>{
+        'cityTitle': 'Солярис-9',
+        'regionSubtitle': 'Галактическая федерация • 40 клеток',
+        'chanceDeckTitle': 'Звёздный вестник',
+        'chestDeckTitle': 'Казна флота',
+        'streets': List<String>.generate(22, (i) => 'Сектор ${i + 1}'),
+        'transports': <String>[
+          'Космопорт А',
+          'Космопорт Б',
+          'Варп-врата',
+          'Орбита-док',
+        ],
+        'utilities': <String>['Реактор МК-4', 'Гиперсвязь'],
+        'chanceCards': <Map<String, dynamic>>[
+          <String, dynamic>{
+            'title': 'Метеоритный дождь',
+            'description': 'Ремонт обшивки обошёлся в 80 млн.',
+            'effect': 'pay',
+            'amount': 80,
+          },
+          <String, dynamic>{
+            'title': 'Редкий изотоп',
+            'description': 'Продажа образца принесла 220 млн.',
+            'effect': 'gain',
+            'amount': 220,
+          },
+        ],
+        'chestCards': <Map<String, dynamic>>[
+          <String, dynamic>{
+            'title': 'Премия адмирала',
+            'description': 'За развитие колонии начислено 150 млн.',
+            'effect': 'gain',
+            'amount': 150,
+          },
+        ],
+      });
+
+      final calledHosts = <String>[];
+      final aiResult = await generator.generateWithAi(
+        keywords: 'далёкий космос',
+        fetcher: (uri, body) async {
+          calledHosts.add(uri.host);
+          // Simulate primary provider failure, succeeding on the second provider.
+          if (calledHosts.length == 1) return null;
+          return mockPayload;
+        },
+      );
+
+      expect(
+        calledHosts,
+        equals(<String>['api.apisfreellm.com', 'text.pollinations.ai']),
+      );
+      expect(aiResult.usedAi, isTrue);
+      expect(aiResult.board.generatedByAi, isTrue);
+      expect(aiResult.board.cityTitle, equals('Солярис-9'));
+      expect(aiResult.board.chanceDeckTitle, equals('Звёздный вестник'));
+      expect(aiResult.board.chestDeckTitle, equals('Казна флота'));
+      expect(aiResult.board.customTileNames[1], equals('Сектор 1'));
+      expect(aiResult.board.customTileNames[5], equals('Космопорт А'));
+      expect(aiResult.board.customChanceCards.length, equals(2));
+      expect(aiResult.board.customChestCards.length, equals(1));
+
+      // Verify GameViewModel uses generated deck titles & custom cards in play.
+      final vm = GameViewModel(
+        enableAnimations: false,
+        enableTurnOrderRollOff: false,
+        random: Random(1),
+      );
+      addTearDown(vm.dispose);
+      await vm.startNewGame(
+        const <PlayerConfig>[
+          PlayerConfig(
+            name: 'Игрок 1',
+            isBot: false,
+            colorValue: 0xFFE53935,
+            token: TokenKind.car,
+          ),
+          PlayerConfig(
+            name: 'Бот',
+            isBot: true,
+            colorValue: 0xFF1E88E5,
+            token: TokenKind.plane,
+          ),
+        ],
+        customBoard: aiResult.board,
+      );
+
+      expect(vm.deckTitleFor(DeckType.chance), equals('Звёздный вестник'));
+      expect(vm.deckTitleFor(DeckType.chest), equals('Казна флота'));
+
+      // Roll 3 + 4 = 7 (Chance tile)
+      await vm.rollDiceAndMove(forcedDie1: 3, forcedDie2: 4);
+      expect(vm.phase, equals(TurnPhase.showingEventCard));
+      expect(
+        aiResult.board.customChanceCards
+            .map((c) => c.title)
+            .contains(vm.activeEventCard?.title),
+        isTrue,
+      );
+
+      // Verify graceful local fallback when AI endpoint returns null
+      final fallbackResult = await generator.generateWithAi(
+        keywords: 'космос',
+        fetcher: (uri, body) async => null,
+      );
+      expect(fallbackResult.usedAi, isFalse);
+      expect(fallbackResult.board.generatedByAi, isFalse);
+      expect(fallbackResult.board.cityTitle, equals('Орбита-Сити'));
+      expect(fallbackResult.board.customChanceCards, isNotEmpty);
+      expect(fallbackResult.board.customChestCards, isNotEmpty);
+
+      // Verify manual provider selection calls only the chosen provider
+      final directHosts = <String>[];
+      final directResult = await generator.generateWithAi(
+        keywords: 'космос',
+        selectedProvider: AiProviderId.pollinations,
+        fetcher: (uri, body) async {
+          directHosts.add(uri.host);
+          return mockPayload;
+        },
+      );
+      expect(directHosts, equals(<String>['text.pollinations.ai']));
+      expect(directResult.usedAi, isTrue);
+      expect(directResult.usedProvider, equals(AiProviderId.pollinations));
+    });
+
+    testWidgets(
+        'BoardConstructorView shows waiting state, model availability statuses, manual selection, and event cards',
+        (tester) async {
+      final customService = CustomBoardService();
+      await customService.initialize();
+      addTearDown(customService.dispose);
+
+      final completer = Completer<String?>();
+      final requestedHosts = <String>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: BoardConstructorView(
+              customBoardService: customService,
+              onBack: () {},
+              aiAvailabilityFetcher: (uri, body) async {
+                if (uri.host == 'api.llm7.io') return null;
+                return 'ok';
+              },
+              aiTextFetcher: (uri, body) {
+                requestedHosts.add(uri.host);
+                return completer.future;
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Сгенерировать новое поле'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Модель ИИ для генерации:'), findsOneWidget);
+      expect(find.text('Доступно: 2/3'), findsOneWidget);
+      expect(find.text('Доступна'), findsNWidgets(2));
+      expect(find.text('Недоступна'), findsOneWidget);
+
+      // Manually select Pollinations (openai-fast)
+      final pollinationsOption = find.text('Pollinations (openai-fast)');
+      await tester.ensureVisible(pollinationsOption);
+      await tester.pumpAndSettle();
+      await tester.tap(pollinationsOption);
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField).first, 'подводный мир');
+      final genBtn = find.text('Сгенерировать через ИИ');
+      await tester.ensureVisible(genBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(genBtn);
+      await tester.pump();
+
+      expect(requestedHosts, equals(<String>['text.pollinations.ai']));
+      expect(
+        find.textContaining('Ждём ответ от нейросети'),
+        findsOneWidget,
+      );
+
+      completer.complete(
+        jsonEncode(<String, dynamic>{
+          'cityTitle': 'Акваполис',
+          'regionSubtitle': 'Океанское дно • 40 клеток',
+          'chanceDeckTitle': 'Гидролокатор',
+          'chestDeckTitle': 'Батискаф-фонд',
+          'streets': List<String>.generate(22, (i) => 'Риф №${i + 1}'),
+          'transports': <String>[
+            'Батискаф-1',
+            'Подлодка-2',
+            'Тоннель-3',
+            'Порт-4',
+          ],
+          'utilities': <String>['Турбина течений', 'Кислород-сеть'],
+          'chanceCards': <Map<String, dynamic>>[
+            <String, dynamic>{
+              'title': 'Находка на дне',
+              'description': 'Найден древний сундук на 180 млн.',
+              'effect': 'gain',
+              'amount': 180,
+            },
+          ],
+          'chestCards': <Map<String, dynamic>>[
+            <String, dynamic>{
+              'title': 'Грант океанологов',
+              'description': 'Выделено финансирование 120 млн.',
+              'effect': 'gain',
+              'amount': 120,
+            },
+          ],
+        }),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Карточки событий (2)'), findsOneWidget);
+      expect(find.text('Гидролокатор'), findsAtLeastNWidgets(1));
+      expect(find.textContaining('Находка на дне'), findsOneWidget);
+
+      final saveBtn = find.text('Сохранить поле');
+      await tester.ensureVisible(saveBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(saveBtn);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Акваполис'), findsOneWidget);
+      expect(customService.boards.single.generatedByAi, isTrue);
+      expect(customService.boards.single.customChanceCards.length, equals(1));
     });
   });
 }

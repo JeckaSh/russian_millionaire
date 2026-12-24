@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'data/services/custom_board_service.dart';
 import 'data/services/multiplayer_service.dart';
 import 'data/services/pwa_install_service.dart';
 import 'data/services/room_invite_helper.dart';
@@ -33,6 +34,7 @@ class BelyMonopolyApp extends StatefulWidget {
     this.pwaInstallService,
     this.settingsService,
     this.multiplayerService,
+    this.customBoardService,
     this.initialUri,
   });
 
@@ -40,6 +42,7 @@ class BelyMonopolyApp extends StatefulWidget {
   final PwaInstallService? pwaInstallService;
   final SettingsService? settingsService;
   final MultiplayerService? multiplayerService;
+  final CustomBoardService? customBoardService;
   final Uri? initialUri;
 
   @override
@@ -51,9 +54,11 @@ class _BelyMonopolyAppState extends State<BelyMonopolyApp> {
   late final PwaInstallService _pwaService;
   late final SettingsService _settingsService;
   late final MultiplayerService _multiplayerService;
+  late final CustomBoardService _customBoardService;
   late final bool _ownsViewModel;
   late final bool _ownsSettings;
   late final bool _ownsMultiplayer;
+  late final bool _ownsCustomBoards;
   String? _initialInviteRoomCode;
   bool _initialInviteAsSpectator = false;
   int _lastRecordedStatsToken = 0;
@@ -64,11 +69,13 @@ class _BelyMonopolyAppState extends State<BelyMonopolyApp> {
     _ownsViewModel = widget.viewModel == null;
     _ownsSettings = widget.settingsService == null;
     _ownsMultiplayer = widget.multiplayerService == null;
+    _ownsCustomBoards = widget.customBoardService == null;
 
     _viewModel = widget.viewModel ?? GameViewModel();
     _pwaService = widget.pwaInstallService ?? PwaInstallService();
     _settingsService = widget.settingsService ?? SettingsService();
     _multiplayerService = widget.multiplayerService ?? MultiplayerService();
+    _customBoardService = widget.customBoardService ?? CustomBoardService();
 
     _multiplayerService.attachViewModel(_viewModel);
     _lastRecordedStatsToken = _viewModel.completedMatchStatsToken;
@@ -90,6 +97,7 @@ class _BelyMonopolyAppState extends State<BelyMonopolyApp> {
     await Future.wait<void>(<Future<void>>[
       _viewModel.initialize(),
       _settingsService.initialize(),
+      _customBoardService.initialize(),
     ]);
     if (!mounted) return;
 
@@ -174,6 +182,9 @@ class _BelyMonopolyAppState extends State<BelyMonopolyApp> {
     if (_ownsSettings) {
       _settingsService.dispose();
     }
+    if (_ownsCustomBoards) {
+      _customBoardService.dispose();
+    }
     super.dispose();
   }
 
@@ -188,6 +199,7 @@ class _BelyMonopolyAppState extends State<BelyMonopolyApp> {
         pwaService: _pwaService,
         settingsService: _settingsService,
         multiplayerService: _multiplayerService,
+        customBoardService: _customBoardService,
         initialInviteRoomCode: _initialInviteRoomCode,
       ),
     );

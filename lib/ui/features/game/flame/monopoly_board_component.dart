@@ -5,6 +5,7 @@ import 'package:flame/components.dart';
 import 'package:flutter/material.dart';
 
 import '../../../../domain/models/board_tile.dart';
+import '../../../../domain/models/custom_board_map.dart';
 import '../../../../domain/models/game_board_map.dart';
 import '../../../../domain/models/trade_and_auction_models.dart';
 import '../view_models/game_view_model.dart';
@@ -68,9 +69,12 @@ class MonopolyBoardComponent extends PositionComponent {
     const c = BoardLayoutGeometry.cornerSize;
     const span = BoardLayoutGeometry.boardSize - c * 2;
     const innerRect = Rect.fromLTWH(c, c, span, span);
-    final isMoscow = viewModel.selectedBoardId == GameBoardId.moscow;
+    final isMoscow = viewModel.effectiveDeckBoardId == GameBoardId.moscow;
+    final customBoard = viewModel.customBoard;
 
-    if (isMoscow) {
+    if (customBoard != null) {
+      _drawCustomSchematicCityMap(canvas, innerRect, customBoard);
+    } else if (isMoscow) {
       _drawMoscowSchematicCityMap(canvas, innerRect);
     } else {
       _drawSchematicCityMap(canvas, innerRect);
@@ -80,10 +84,19 @@ class MonopolyBoardComponent extends PositionComponent {
     canvas.drawRect(
       innerRect.deflate(12),
       Paint()
-        ..color = isMoscow ? const Color(0x44DC2626) : const Color(0x440284C7)
+        ..color = customBoard != null
+            ? const Color(0x440EA5E9)
+            : (isMoscow ? const Color(0x44DC2626) : const Color(0x440284C7))
         ..style = PaintingStyle.stroke
         ..strokeWidth = 2,
     );
+
+    final customChanceTitle = customBoard != null
+        ? _wrapDeckLabel(customBoard.effectiveChanceDeckTitle)
+        : null;
+    final customChestTitle = customBoard != null
+        ? _wrapDeckLabel(customBoard.effectiveChestDeckTitle)
+        : null;
 
     // Card decks: newspaper (top-left) & city administration (bottom-right)
     _drawDeckSlot(
@@ -91,9 +104,14 @@ class MonopolyBoardComponent extends PositionComponent {
       center: const Offset(c + 205, c + 195),
       angle: -0.35,
       cardWidth: 236,
-      title: isMoscow ? 'ВЕЧЕРНЯЯ\nМОСКВА' : 'БЕЛЬСКАЯ\nПРАВДА',
-      titleFontSize: 20,
-      subtitle: isMoscow ? 'Городская газета' : 'Районная газета',
+      title: customChanceTitle ??
+          (isMoscow ? 'ВЕЧЕРНЯЯ\nМОСКВА' : 'БЕЛЬСКАЯ\nПРАВДА'),
+      titleFontSize: customChanceTitle != null
+          ? (customChanceTitle.length > 18 ? 14.5 : 17)
+          : 20,
+      subtitle: customBoard != null
+          ? customBoard.cityTitle
+          : (isMoscow ? 'Городская газета' : 'Районная газета'),
       accent: const Color(0xFF0284C7),
     );
     _drawDeckSlot(
@@ -101,9 +119,14 @@ class MonopolyBoardComponent extends PositionComponent {
       center: const Offset(c + span - 210, c + span - 195),
       angle: -0.35,
       cardWidth: 252,
-      title: isMoscow ? 'МЭРИЯ\nМОСКВЫ' : 'АДМИНИСТРАЦИЯ\nГОРОДА',
-      titleFontSize: 18,
-      subtitle: isMoscow ? 'Столица России' : 'Муниципальный округ',
+      title: customChestTitle ??
+          (isMoscow ? 'МЭРИЯ\nМОСКВЫ' : 'АДМИНИСТРАЦИЯ\nГОРОДА'),
+      titleFontSize: customChestTitle != null && customChestTitle.length > 18
+          ? 14.5
+          : 17,
+      subtitle: customBoard != null
+          ? 'События поля'
+          : (isMoscow ? 'Столица России' : 'Муниципальный округ'),
       accent: const Color(0xFF0D9488),
     );
 
@@ -126,7 +149,9 @@ class MonopolyBoardComponent extends PositionComponent {
         ),
     );
 
-    if (isMoscow) {
+    if (customBoard != null) {
+      _drawCustomCityEmblem(canvas, center - const Offset(0, 88), customBoard);
+    } else if (isMoscow) {
       _drawMoscowKremlinEmblem(canvas, center - const Offset(0, 88));
     } else {
       _drawFoundingStoneEmblem(canvas, center - const Offset(0, 88));
@@ -134,21 +159,27 @@ class MonopolyBoardComponent extends PositionComponent {
 
     _paintText(
       canvas,
-      text: isMoscow ? 'МОСКВА' : 'БЕЛЫЙ',
+      text: customBoard != null
+          ? customBoard.cityTitle.toUpperCase()
+          : (isMoscow ? 'МОСКВА' : 'БЕЛЫЙ'),
       center: center + const Offset(0, 8),
       maxWidth: 520,
-      style: const TextStyle(
-        color: Color(0xFF0F172A),
-        fontSize: 58,
+      style: TextStyle(
+        color: const Color(0xFF0F172A),
+        fontSize: customBoard != null && customBoard.cityTitle.length > 9
+            ? 42
+            : 58,
         fontWeight: FontWeight.w900,
-        letterSpacing: 8,
+        letterSpacing: customBoard != null ? 4 : 8,
       ),
     );
     _paintText(
       canvas,
-      text: isMoscow
-          ? 'РУССКИЙ МИЛЛИОНЕР • СТОЛИЦА'
-          : 'РУССКИЙ МИЛЛИОНЕР • ТВЕРСКАЯ ОБЛ.',
+      text: customBoard != null
+          ? customBoard.regionSubtitle.toUpperCase()
+          : (isMoscow
+              ? 'РУССКИЙ МИЛЛИОНЕР • СТОЛИЦА'
+              : 'РУССКИЙ МИЛЛИОНЕР • ТВЕРСКАЯ ОБЛ.'),
       center: center + const Offset(0, 56),
       maxWidth: 640,
       style: const TextStyle(
@@ -165,6 +196,276 @@ class MonopolyBoardComponent extends PositionComponent {
         ..color = const Color(0xFF1E293B)
         ..style = PaintingStyle.stroke
         ..strokeWidth = 3.5,
+    );
+  }
+
+  String _wrapDeckLabel(String text) {
+    final upper = text.toUpperCase();
+    final words = upper.split(RegExp(r'\s+'));
+    if (words.length >= 2 && upper.length > 12) {
+      final mid = (words.length / 2).ceil();
+      return '${words.take(mid).join(' ')}\n${words.skip(mid).join(' ')}';
+    }
+    return upper;
+  }
+
+  /// Procedurally generates a themed schematic city map & skyline for custom
+  /// boards based on [customBoard.styleKeywords] and [customBoard.cityTitle].
+  void _drawCustomSchematicCityMap(
+    Canvas canvas,
+    Rect innerRect,
+    CustomBoardMap customBoard,
+  ) {
+    final lower =
+        '${customBoard.styleKeywords} ${customBoard.cityTitle}'.toLowerCase();
+    final seed =
+        customBoard.cityTitle.hashCode ^ customBoard.styleKeywords.hashCode;
+    final rng = Random(seed);
+
+    final isSpace = lower.contains('космос') ||
+        lower.contains('марс') ||
+        lower.contains('галакт') ||
+        lower.contains('орбит') ||
+        lower.contains('space');
+    final isCyber = lower.contains('кибер') ||
+        lower.contains('неон') ||
+        lower.contains('хакер') ||
+        lower.contains('cyber');
+    final isSea = lower.contains('пират') ||
+        lower.contains('море') ||
+        lower.contains('океан') ||
+        lower.contains('курорт') ||
+        lower.contains('пляж');
+
+    final Color bgTop;
+    final Color bgBottom;
+    final Color accentPrimary;
+    final Color accentSecondary;
+    final Color roadColor;
+
+    if (isSpace) {
+      bgTop = const Color(0xFFE0EAFF);
+      bgBottom = const Color(0xFFC7D7F5);
+      accentPrimary = const Color(0xFF4F46E5);
+      accentSecondary = const Color(0xFF0EA5E9);
+      roadColor = const Color(0xFF93C5FD);
+    } else if (isCyber) {
+      bgTop = const Color(0xFFE7E5FB);
+      bgBottom = const Color(0xFFD5EBF8);
+      accentPrimary = const Color(0xFF9333EA);
+      accentSecondary = const Color(0xFF06B6D4);
+      roadColor = const Color(0xFFC084FC);
+    } else if (isSea) {
+      bgTop = const Color(0xFFE0F7FA);
+      bgBottom = const Color(0xFFCCFBF1);
+      accentPrimary = const Color(0xFF0284C7);
+      accentSecondary = const Color(0xFF0D9488);
+      roadColor = const Color(0xFF7DD3FC);
+    } else {
+      bgTop = const Color(0xFFEFF5FB);
+      bgBottom = const Color(0xFFDDE8F4);
+      accentPrimary = const Color(0xFF2563EB);
+      accentSecondary = const Color(0xFF10B981);
+      roadColor = const Color(0xFF94A3B8);
+    }
+
+    canvas.save();
+    canvas.clipRect(innerRect);
+
+    // Base gradient
+    canvas.drawRect(
+      innerRect,
+      Paint()
+        ..shader = ui.Gradient.linear(
+          innerRect.topLeft,
+          innerRect.bottomRight,
+          <Color>[bgTop, bgBottom],
+        ),
+    );
+
+    final c = innerRect.center;
+    final w = innerRect.width;
+    final h = innerRect.height;
+
+    if (isSpace) {
+      // Orbital rings & crater zones
+      for (var i = 1; i <= 4; i++) {
+        canvas.drawCircle(
+          c,
+          w * (0.14 * i),
+          Paint()
+            ..color = accentPrimary.withValues(alpha: 0.16)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = i.isEven ? 2.5 : 1.5,
+        );
+      }
+      for (var i = 0; i < 10; i++) {
+        final px = innerRect.left + rng.nextDouble() * w;
+        final py = innerRect.top + rng.nextDouble() * h;
+        final r = 14 + rng.nextDouble() * 34;
+        canvas.drawCircle(
+          Offset(px, py),
+          r,
+          Paint()..color = accentSecondary.withValues(alpha: 0.11),
+        );
+      }
+    } else {
+      // Procedural districts / parks / islands
+      for (var i = 0; i < 9; i++) {
+        final bw = 70 + rng.nextDouble() * 120;
+        final bh = 55 + rng.nextDouble() * 100;
+        final bx = innerRect.left + 40 + rng.nextDouble() * (w - bw - 80);
+        final by = innerRect.top + 40 + rng.nextDouble() * (h - bh - 80);
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromLTWH(bx, by, bw, bh),
+            Radius.circular(isSea ? 28 : 14),
+          ),
+          Paint()
+            ..color = (i.isEven ? accentSecondary : accentPrimary)
+                .withValues(alpha: 0.10),
+        );
+      }
+
+      // Winding river / cyber highway / sea channel
+      final river = Path()
+        ..moveTo(innerRect.left - 20, innerRect.top + h * (0.25 + rng.nextDouble() * 0.25))
+        ..cubicTo(
+          innerRect.left + w * 0.35,
+          innerRect.top + h * (0.15 + rng.nextDouble() * 0.3),
+          innerRect.left + w * 0.65,
+          innerRect.top + h * (0.55 + rng.nextDouble() * 0.3),
+          innerRect.right + 20,
+          innerRect.top + h * (0.45 + rng.nextDouble() * 0.3),
+        );
+      canvas.drawPath(
+        river,
+        Paint()
+          ..color = accentSecondary.withValues(alpha: 0.24)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = isSea ? 64 : 36
+          ..strokeCap = StrokeCap.round,
+      );
+    }
+
+    // Procedural street / route network
+    final roadPaint = Paint()
+      ..color = roadColor.withValues(alpha: 0.42)
+      ..strokeWidth = 3.5
+      ..strokeCap = StrokeCap.round;
+    for (var i = 0; i < 6; i++) {
+      final offset = (i + 1) / 7;
+      canvas.drawLine(
+        Offset(innerRect.left, innerRect.top + h * offset),
+        Offset(innerRect.right, innerRect.top + h * offset),
+        roadPaint,
+      );
+      canvas.drawLine(
+        Offset(innerRect.left + w * offset, innerRect.top),
+        Offset(innerRect.left + w * offset, innerRect.bottom),
+        roadPaint,
+      );
+    }
+    // Two diagonal avenues through city center
+    canvas.drawLine(
+      innerRect.topLeft + const Offset(40, 40),
+      innerRect.bottomRight - const Offset(40, 40),
+      roadPaint..strokeWidth = 4.5,
+    );
+    canvas.drawLine(
+      innerRect.topRight + const Offset(-40, 40),
+      innerRect.bottomLeft + const Offset(40, -40),
+      roadPaint,
+    );
+
+    canvas.restore();
+  }
+
+  /// Procedural themed emblem & city skyline silhouette for custom boards.
+  void _drawCustomCityEmblem(
+    Canvas canvas,
+    Offset center,
+    CustomBoardMap customBoard,
+  ) {
+    final lower =
+        '${customBoard.styleKeywords} ${customBoard.cityTitle}'.toLowerCase();
+    final seed =
+        customBoard.cityTitle.hashCode ^ customBoard.styleKeywords.hashCode;
+    final rng = Random(seed);
+
+    final isSpace = lower.contains('космос') ||
+        lower.contains('марс') ||
+        lower.contains('галакт');
+    final isCyber = lower.contains('кибер') || lower.contains('неон');
+    final primary = isSpace
+        ? const Color(0xFF4F46E5)
+        : (isCyber ? const Color(0xFF9333EA) : const Color(0xFF0284C7));
+    final secondary = isSpace
+        ? const Color(0xFF38BDF8)
+        : (isCyber ? const Color(0xFF06B6D4) : const Color(0xFF10B981));
+
+    // Outer circular medallion
+    canvas.drawCircle(
+      center,
+      46,
+      Paint()
+        ..shader = ui.Gradient.linear(
+          center - const Offset(0, 46),
+          center + const Offset(0, 46),
+          <Color>[primary, secondary],
+        ),
+    );
+    canvas.drawCircle(
+      center,
+      42,
+      Paint()
+        ..color = const Color(0xFFF8FAFC)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.5,
+    );
+
+    // Procedural 5-building skyline silhouette inside the medallion
+    const widths = <double>[10, 12, 14, 11, 9];
+    var x = center.dx - 28;
+    final baseY = center.dy + 18;
+    for (var i = 0; i < widths.length; i++) {
+      final bh = 18.0 + rng.nextInt(26);
+      final rect = Rect.fromLTWH(x, baseY - bh, widths[i], bh);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(rect, const Radius.circular(2)),
+        Paint()..color = const Color(0xFFF8FAFC),
+      );
+      x += widths[i] + 1.5;
+    }
+
+    if (isSpace) {
+      // Orbital arc over the skyline
+      canvas.drawArc(
+        Rect.fromCenter(center: center, width: 76, height: 28),
+        -0.3,
+        3.7,
+        false,
+        Paint()
+          ..color = const Color(0xFFFDE047)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.2,
+      );
+    }
+
+    // Small banner with city initials at the bottom of the medallion
+    final initial = customBoard.cityTitle.trim().isNotEmpty
+        ? customBoard.cityTitle.trim()[0].toUpperCase()
+        : '★';
+    _paintText(
+      canvas,
+      text: initial,
+      center: center + const Offset(0, 29),
+      maxWidth: 40,
+      style: const TextStyle(
+        color: Color(0xFFF8FAFC),
+        fontSize: 13,
+        fontWeight: FontWeight.w900,
+      ),
     );
   }
 
@@ -1059,7 +1360,7 @@ class MonopolyBoardComponent extends PositionComponent {
   }
 
   void _drawCornerContent(Canvas canvas, BoardTile tile, Rect r) {
-    final isMoscow = viewModel.selectedBoardId == GameBoardId.moscow;
+    final isMoscow = viewModel.effectiveDeckBoardId == GameBoardId.moscow;
     switch (tile.type) {
       case TileType.start:
         canvas.drawCircle(

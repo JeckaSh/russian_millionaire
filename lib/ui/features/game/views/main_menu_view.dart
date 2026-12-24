@@ -15,6 +15,7 @@ class MainMenuView extends StatelessWidget {
     required this.hasSavedSession,
     required this.onSinglePlayer,
     required this.onMultiplayer,
+    required this.onOpenConstructor,
     required this.onOpenSettings,
     this.onResumeSession,
   });
@@ -24,6 +25,7 @@ class MainMenuView extends StatelessWidget {
   final bool hasSavedSession;
   final VoidCallback onSinglePlayer;
   final VoidCallback onMultiplayer;
+  final VoidCallback onOpenConstructor;
   final VoidCallback onOpenSettings;
   final VoidCallback? onResumeSession;
 
@@ -132,6 +134,16 @@ class MainMenuView extends StatelessWidget {
                                 accentColor: const Color(0xFF2DD4BF),
                                 badgeText: '2–6 ИГРОКОВ',
                                 onPressed: onMultiplayer,
+                              ),
+                              const SizedBox(height: 12),
+                              MenuModeCardButton(
+                                title: 'Генератор полей',
+                                subtitle:
+                                    'Создавайте свои поля по ключевым словам и стилю',
+                                icon: Icons.auto_awesome_rounded,
+                                accentColor: AppTheme.amberLight,
+                                badgeText: 'СВОЁ ПОЛЕ',
+                                onPressed: onOpenConstructor,
                               ),
                               const SizedBox(height: 14),
                               Row(

@@ -8,6 +8,7 @@ import '../../../../data/repositories/moscow_board_repository.dart';
 import '../../../../data/services/game_storage_service.dart';
 import '../../../../domain/models/board_tile.dart';
 import '../../../../domain/models/chronicle_entry.dart';
+import '../../../../domain/models/custom_board_map.dart';
 import '../../../../domain/models/event_card.dart';
 import '../../../../domain/models/game_board_map.dart';
 import '../../../../domain/models/match_analytics_models.dart';
@@ -48,19 +49,43 @@ class GameViewModel extends ChangeNotifier {
   final bool enableTurnOrderRollOff;
   final Duration multiplayerInactivityTimeout;
 
-  List<BoardTile> get tiles => _selectedBoardId == GameBoardId.moscow
-      ? MoscowBoardRepository.tiles
-      : BelyBoardRepository.tiles;
+  List<BoardTile> get tiles {
+    final custom = _customTiles;
+    if (custom != null) return custom;
+    return _selectedBoardId == GameBoardId.moscow
+        ? MoscowBoardRepository.tiles
+        : BelyBoardRepository.tiles;
+  }
 
-  List<EventCard> get _chanceDeckSource =>
-      _selectedBoardId == GameBoardId.moscow
-          ? MoscowBoardRepository.chanceCards
-          : BelyBoardRepository.chanceCards;
+  List<EventCard> get _chanceDeckSource {
+    final customCards = _customBoard?.customChanceCards;
+    if (customCards != null && customCards.isNotEmpty) {
+      return customCards;
+    }
+    return effectiveDeckBoardId == GameBoardId.moscow
+        ? MoscowBoardRepository.chanceCards
+        : BelyBoardRepository.chanceCards;
+  }
 
-  List<EventCard> get _chestDeckSource =>
-      _selectedBoardId == GameBoardId.moscow
-          ? MoscowBoardRepository.chestCards
-          : BelyBoardRepository.chestCards;
+  List<EventCard> get _chestDeckSource {
+    final customCards = _customBoard?.customChestCards;
+    if (customCards != null && customCards.isNotEmpty) {
+      return customCards;
+    }
+    return effectiveDeckBoardId == GameBoardId.moscow
+        ? MoscowBoardRepository.chestCards
+        : BelyBoardRepository.chestCards;
+  }
+
+  String deckTitleFor(DeckType deck) {
+    final custom = _customBoard;
+    if (custom != null) {
+      return deck == DeckType.chance
+          ? custom.effectiveChanceDeckTitle
+          : custom.effectiveChestDeckTitle;
+    }
+    return deck.titleFor(effectiveDeckBoardId);
+  }
 
   List<BoardTile> _tilesInGroup(DistrictGroup group) =>
       tiles.where((t) => t.group == group).toList(growable: false);
@@ -147,6 +172,14 @@ class GameViewModel extends ChangeNotifier {
   GameBoardId get selectedBoardId => _selectedBoardId;
   GameBoardPreset get selectedBoardPreset =>
       GameBoardPreset.byId(_selectedBoardId);
+
+  CustomBoardMap? _customBoard;
+  List<BoardTile>? _customTiles;
+  CustomBoardMap? get customBoard => _customBoard;
+  GameBoardId get effectiveDeckBoardId =>
+      _customBoard?.baseTemplateId ?? _selectedBoardId;
+  String get activeBoardTitle =>
+      _customBoard?.cityTitle ?? selectedBoardPreset.cityTitle;
 
   bool _passDeviceHandoffEnabled = false;
   bool get passDeviceHandoffEnabled => _passDeviceHandoffEnabled;
@@ -569,11 +602,20 @@ class GameViewModel extends ChangeNotifier {
     bool? determineOrderByDice,
     bool passDeviceHandoff = false,
     GameBoardId boardId = GameBoardId.bely,
+    CustomBoardMap? customBoard,
   }) async {
     _clearMultiplayerBindings();
     _sessionGeneration++;
-    _selectedBoardId =
-        GameBoardPreset.byId(boardId).isAvailable ? boardId : GameBoardId.bely;
+    if (customBoard != null) {
+      _customBoard = customBoard;
+      _customTiles = customBoard.buildTiles();
+      _selectedBoardId = customBoard.baseTemplateId;
+    } else {
+      _customBoard = null;
+      _customTiles = null;
+      _selectedBoardId =
+          GameBoardPreset.byId(boardId).isAvailable ? boardId : GameBoardId.bely;
+    }
     _passDeviceHandoffEnabled =
         passDeviceHandoff && configs.where((c) => !c.isBot).length >= 2;
     _awaitingTurnHandoff = false;
@@ -674,7 +716,17 @@ class GameViewModel extends ChangeNotifier {
       if (rawPlayers.length < 2) return false;
 
       _players = rawPlayers.map(Player.fromJson).toList();
-      _selectedBoardId = GameBoardId.fromCode(data['boardId'] as String?);
+      final rawCustomBoard = data['customBoard'] as Map<String, dynamic>?;
+      if (rawCustomBoard != null) {
+        final parsedCustom = CustomBoardMap.fromJson(rawCustomBoard);
+        _customBoard = parsedCustom;
+        _customTiles = parsedCustom.buildTiles();
+        _selectedBoardId = parsedCustom.baseTemplateId;
+      } else {
+        _customBoard = null;
+        _customTiles = null;
+        _selectedBoardId = GameBoardId.fromCode(data['boardId'] as String?);
+      }
       _properties.clear();
       for (final tile in tiles) {
         if (tile.isPurchasable) {
@@ -836,11 +888,20 @@ class GameViewModel extends ChangeNotifier {
     void Function(String playerId)? onPlayerInactivityTimeout,
     bool? determineOrderByDice,
     GameBoardId boardId = GameBoardId.bely,
+    CustomBoardMap? customBoard,
   }) async {
     _cancelInactivityTimer();
     _sessionGeneration++;
-    _selectedBoardId =
-        GameBoardPreset.byId(boardId).isAvailable ? boardId : GameBoardId.bely;
+    if (customBoard != null) {
+      _customBoard = customBoard;
+      _customTiles = customBoard.buildTiles();
+      _selectedBoardId = customBoard.baseTemplateId;
+    } else {
+      _customBoard = null;
+      _customTiles = null;
+      _selectedBoardId =
+          GameBoardPreset.byId(boardId).isAvailable ? boardId : GameBoardId.bely;
+    }
     _isMultiplayer = true;
     _isMultiplayerHost = true;
     _isSpectator = false;
@@ -1377,6 +1438,7 @@ class GameViewModel extends ChangeNotifier {
     return <String, dynamic>{
       'seq': _snapshotSeq,
       'boardId': _selectedBoardId.code,
+      'customBoard': _customBoard?.toJson(),
       'players': _players.map((p) => p.toJson()).toList(),
       'properties': _properties.values.map((p) => p.toJson()).toList(),
       'currentPlayerIndex': _currentPlayerIndex,
@@ -1458,7 +1520,17 @@ class GameViewModel extends ChangeNotifier {
     _extraRollGranted = (snapshot['extraRollGranted'] as bool?) ?? false;
     _pendingCreditorId = snapshot['pendingCreditorId'] as String?;
     _turnNumber = (snapshot['turnNumber'] as int?) ?? 1;
-    _selectedBoardId = GameBoardId.fromCode(snapshot['boardId'] as String?);
+    final rawCustomBoard = snapshot['customBoard'] as Map<String, dynamic>?;
+    if (rawCustomBoard != null) {
+      final parsedCustom = CustomBoardMap.fromJson(rawCustomBoard);
+      _customBoard = parsedCustom;
+      _customTiles = parsedCustom.buildTiles();
+      _selectedBoardId = parsedCustom.baseTemplateId;
+    } else {
+      _customBoard = null;
+      _customTiles = null;
+      _selectedBoardId = GameBoardId.fromCode(snapshot['boardId'] as String?);
+    }
     _snapshotSeq = max(_snapshotSeq, (snapshot['seq'] as int?) ?? 0);
 
     final prevPhase = _phase;
@@ -1562,6 +1634,15 @@ class GameViewModel extends ChangeNotifier {
 
   EventCard? _findCardById(String? id) {
     if (id == null) return null;
+    final custom = _customBoard;
+    if (custom != null) {
+      for (final c in custom.customChanceCards) {
+        if (c.id == id) return c;
+      }
+      for (final c in custom.customChestCards) {
+        if (c.id == id) return c;
+      }
+    }
     for (final c in BelyBoardRepository.chanceCards) {
       if (c.id == id) return c;
     }
@@ -2680,7 +2761,7 @@ class GameViewModel extends ChangeNotifier {
     }
     final gen = _sessionGeneration;
     _activeEventCard = null;
-    final deckLabel = card.deck.titleFor(_selectedBoardId);
+    final deckLabel = deckTitleFor(card.deck);
 
     switch (card.effectType) {
       case EventEffectType.cashDelta:
@@ -4747,6 +4828,7 @@ class GameViewModel extends ChangeNotifier {
       'die2': _die2,
       'turnNumber': _turnNumber,
       'boardId': _selectedBoardId.code,
+      'customBoard': _customBoard?.toJson(),
       'phase': _phase.index,
       'passDeviceHandoffEnabled': _passDeviceHandoffEnabled,
       'chronicle': _chronicle.take(35).map((e) => e.toJson()).toList(),

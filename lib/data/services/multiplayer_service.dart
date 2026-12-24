@@ -3,6 +3,7 @@ import 'dart:math';
 
 import 'package:flutter/widgets.dart';
 
+import '../../domain/models/custom_board_map.dart';
 import '../../domain/models/game_board_map.dart';
 import '../../domain/models/multiplayer_models.dart';
 import '../../domain/models/player.dart';
@@ -136,6 +137,11 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
   GameBoardId get boardId => _boardId;
   GameBoardPreset get boardPreset => GameBoardPreset.byId(_boardId);
 
+  CustomBoardMap? _customBoard;
+  CustomBoardMap? get customBoard => _customBoard;
+  String get activeBoardTitle =>
+      _customBoard?.cityTitle ?? boardPreset.cityTitle;
+
   List<LobbySlot> _slots = <LobbySlot>[];
   List<LobbySlot> get slots => List<LobbySlot>.unmodifiable(_slots);
 
@@ -262,18 +268,22 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
     int initialMaxPlayers = 4,
     bool isPublic = false,
     GameBoardId boardId = GameBoardId.bely,
+    CustomBoardMap? customBoard,
     String? fixedRoomCodeForTest,
   }) async {
     await leaveRoom(silent: true);
 
-    final effectiveBoard =
-        GameBoardPreset.byId(boardId).isAvailable ? boardId : GameBoardId.bely;
+    final effectiveBoard = customBoard?.baseTemplateId ??
+        (GameBoardPreset.byId(boardId).isAvailable
+            ? boardId
+            : GameBoardId.bely);
     final code = fixedRoomCodeForTest ?? _generateSixDigitCode();
     _status = MultiplayerStatus.connecting;
     _isHost = true;
     _isSpectator = false;
     _isPublicRoom = isPublic;
     _boardId = effectiveBoard;
+    _customBoard = customBoard;
     _roomCode = code;
     _maxPlayers = initialMaxPlayers.clamp(2, maxSupportedPlayers);
     _errorMessage = null;
@@ -729,6 +739,7 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
       onBroadcastSnapshot: _broadcastGameSnapshot,
       onPlayerInactivityTimeout: _handleInactivityKickOnHost,
       boardId: _boardId,
+      customBoard: _customBoard,
     );
 
     final initialSnapshot = vm.exportMultiplayerSnapshot();
@@ -985,7 +996,12 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
 
         _maxPlayers =
             ((msg['maxPlayers'] as int?) ?? 4).clamp(2, maxSupportedPlayers);
-        _boardId = GameBoardId.fromCode(msg['boardId'] as String?);
+        final rawCustomBoard = msg['customBoard'] as Map<String, dynamic>?;
+        _customBoard = rawCustomBoard != null
+            ? CustomBoardMap.fromJson(rawCustomBoard)
+            : null;
+        _boardId = _customBoard?.baseTemplateId ??
+            GameBoardId.fromCode(msg['boardId'] as String?);
         _spectatorCount = (msg['spectatorCount'] as int?) ?? _spectatorCount;
         _slots = parsedSlots;
         _status = MultiplayerStatus.inLobby;
@@ -1352,6 +1368,7 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
         'type': 'lobby_state',
         'senderPeerId': peerId,
         'boardId': _boardId.code,
+        'customBoard': _customBoard?.toJson(),
         'maxPlayers': _maxPlayers,
         'spectatorCount': _spectatorPeers.length,
         'sentAtMs': _clock().millisecondsSinceEpoch,
