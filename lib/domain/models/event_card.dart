@@ -1,3 +1,5 @@
+import 'game_board_map.dart';
+
 enum DeckType {
   chance('Газета «Бельская правда»'),
   chest('Администрация города');
@@ -5,6 +7,15 @@ enum DeckType {
   const DeckType(this.title);
 
   final String title;
+
+  String titleFor(GameBoardId boardId) {
+    if (boardId == GameBoardId.moscow) {
+      return this == DeckType.chance
+          ? 'Газета «Вечерняя Москва»'
+          : 'Мэрия Москвы';
+    }
+    return title;
+  }
 }
 
 enum EventEffectType {

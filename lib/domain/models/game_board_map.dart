@@ -53,11 +53,12 @@ class GameBoardPreset {
     id: GameBoardId.moscow,
     cityTitle: 'Москва',
     shortCityName: 'Москва',
-    regionSubtitle: 'Столица • В разработке',
-    description: 'Кремль, Садовое кольцо и деловой центр — поле готовится',
-    badgeLabel: 'СКОРО',
+    regionSubtitle: 'Столица • 40 клеток',
+    description:
+        'Кремль, Москва-Сити, Арбат, ВДНХ и 8 столичных кварталов',
+    badgeLabel: 'ДОСТУПНО',
     icon: Icons.account_balance_rounded,
-    isAvailable: false,
+    isAvailable: true,
   );
 
   static const List<GameBoardPreset> all = <GameBoardPreset>[

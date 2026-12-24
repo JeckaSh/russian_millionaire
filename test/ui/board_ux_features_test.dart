@@ -490,23 +490,20 @@ void main() {
       expect(find.text('Выбор игрового поля'), findsOneWidget);
       expect(find.text('Город Белый'), findsOneWidget);
       expect(find.text('Москва'), findsOneWidget);
-      expect(find.text('ДОСТУПНО'), findsOneWidget);
-      expect(find.text('СКОРО'), findsOneWidget);
+      expect(find.text('ДОСТУПНО'), findsNWidgets(2));
+      expect(find.text('СКОРО'), findsNothing);
       expect(find.text('Назад'), findsOneWidget);
       expect(find.text('Далее'), findsOneWidget);
 
-      // Tapping Moscow stub shows coming-soon message and keeps Город Белый selected
+      // Selecting Moscow switches Step 2 to the Moscow board!
       await tester.tap(find.text('Москва'));
-      await tester.pump();
-      expect(
-        find.textContaining('Игровое поле «Москва» находится в разработке'),
-        findsOneWidget,
-      );
+      await tester.pumpAndSettle();
 
       // Step 2 -> Настройка количества игроков (with Назад / Начать игру)
       await tester.tap(find.text('Далее'));
       await tester.pumpAndSettle();
       expect(find.text('Настройка количества игроков'), findsOneWidget);
+      expect(find.text('Игровое поле: Москва'), findsOneWidget);
       expect(find.text('Назад'), findsOneWidget);
       expect(find.text('Начать игру'), findsOneWidget);
 
@@ -519,7 +516,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('РУССКИЙ МИЛЛИОНЕР'), findsOneWidget);
 
-      // 3. Multiplayer lobby: "На одном устройстве" / "Через Интернет" -> Board -> Players -> Room
+      // 3. Multiplayer lobby: "На одном устройстве" / "Через Интернет" -> Moscow Board -> Players -> Room
       await tester.tap(find.text('Сетевая игра'));
       await tester.pumpAndSettle();
 
@@ -536,15 +533,12 @@ void main() {
       expect(find.text('Москва'), findsOneWidget);
 
       await tester.tap(find.text('Москва'));
-      await tester.pump();
-      expect(
-        find.textContaining('Игровое поле «Москва» находится в разработке'),
-        findsOneWidget,
-      );
+      await tester.pumpAndSettle();
 
       await tester.tap(find.text('Далее'));
       await tester.pumpAndSettle();
       expect(find.text('Настройка количества игроков'), findsOneWidget);
+      expect(find.text('Игровое поле: Москва'), findsOneWidget);
 
       final createRoomBtn = find.text('Создать игру');
       await tester.ensureVisible(createRoomBtn);
@@ -552,8 +546,27 @@ void main() {
       await tester.tap(createRoomBtn);
       await tester.pumpAndSettle();
 
-      expect(mp.boardId, equals(GameBoardId.bely));
-      expect(find.text('Игровое поле: Город Белый'), findsOneWidget);
+      expect(mp.boardId, equals(GameBoardId.moscow));
+      expect(find.text('Игровое поле: Москва'), findsOneWidget);
+
+      // Add AI bot and start online Moscow match -> verify Moscow board tiles & decks!
+      final addBotBtn = find.text('Добавить ИИ-бота в свободный слот');
+      await tester.ensureVisible(addBotBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(addBotBtn);
+      await tester.pumpAndSettle();
+
+      final startNetBtn = find.textContaining('Начать сетевую партию');
+      await tester.ensureVisible(startNetBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(startNetBtn);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      expect(vm.selectedBoardId, equals(GameBoardId.moscow));
+      expect(vm.tiles.length, equals(40));
+      expect(vm.tiles[39].name, equals('Московский Кремль'));
+      expect(vm.tiles[34].name, equals('Москва-Сити'));
     });
 
     testWidgets(

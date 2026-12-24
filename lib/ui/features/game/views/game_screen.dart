@@ -2214,7 +2214,9 @@ class _GameScreenState extends State<GameScreen> {
                     ),
                     const SizedBox(width: 7),
                     Text(
-                      card.deck.title.toUpperCase(),
+                      card.deck
+                          .titleFor(widget.viewModel.selectedBoardId)
+                          .toUpperCase(),
                       style: TextStyle(
                         color: accent,
                         fontWeight: FontWeight.w900,

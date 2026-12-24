@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 
 import '../../../../data/repositories/bely_board_repository.dart';
+import '../../../../data/repositories/moscow_board_repository.dart';
 import '../../../../data/services/game_storage_service.dart';
 import '../../../../domain/models/board_tile.dart';
 import '../../../../domain/models/chronicle_entry.dart';
@@ -38,18 +39,31 @@ class GameViewModel extends ChangeNotifier {
     this.enableAnimations = true,
     this.enableTurnOrderRollOff = true,
     this.multiplayerInactivityTimeout = const Duration(seconds: 60),
-  })  : _boardRepository = boardRepository ?? const BelyBoardRepository(),
-        _storageService = storageService ?? GameStorageService(),
+  })  : _storageService = storageService ?? GameStorageService(),
         _random = random ?? Random();
 
-  final BelyBoardRepository _boardRepository;
   final GameStorageService _storageService;
   final Random _random;
   final bool enableAnimations;
   final bool enableTurnOrderRollOff;
   final Duration multiplayerInactivityTimeout;
 
-  List<BoardTile> get tiles => BelyBoardRepository.tiles;
+  List<BoardTile> get tiles => _selectedBoardId == GameBoardId.moscow
+      ? MoscowBoardRepository.tiles
+      : BelyBoardRepository.tiles;
+
+  List<EventCard> get _chanceDeckSource =>
+      _selectedBoardId == GameBoardId.moscow
+          ? MoscowBoardRepository.chanceCards
+          : BelyBoardRepository.chanceCards;
+
+  List<EventCard> get _chestDeckSource =>
+      _selectedBoardId == GameBoardId.moscow
+          ? MoscowBoardRepository.chestCards
+          : BelyBoardRepository.chestCards;
+
+  List<BoardTile> _tilesInGroup(DistrictGroup group) =>
+      tiles.where((t) => t.group == group).toList(growable: false);
 
   TurnPhase _phase = TurnPhase.setup;
   TurnPhase get phase => _phase;
@@ -462,7 +476,7 @@ class GameViewModel extends ChangeNotifier {
 
     // 3. Gold: missing piece that any active player needs (owns N - 1 of N) for a monopoly
     if (tile.group != null) {
-      final groupTiles = _boardRepository.tilesInGroup(tile.group!);
+      final groupTiles = _tilesInGroup(tile.group!);
       final neededCount = groupTiles.length - 1;
       if (neededCount >= 1) {
         for (final p in _players) {
@@ -588,11 +602,11 @@ class GameViewModel extends ChangeNotifier {
 
     _chanceDeck
       ..clear()
-      ..addAll(BelyBoardRepository.chanceCards)
+      ..addAll(_chanceDeckSource)
       ..shuffle(_random);
     _chestDeck
       ..clear()
-      ..addAll(BelyBoardRepository.chestCards)
+      ..addAll(_chestDeckSource)
       ..shuffle(_random);
 
     _currentPlayerIndex = 0;
@@ -660,6 +674,7 @@ class GameViewModel extends ChangeNotifier {
       if (rawPlayers.length < 2) return false;
 
       _players = rawPlayers.map(Player.fromJson).toList();
+      _selectedBoardId = GameBoardId.fromCode(data['boardId'] as String?);
       _properties.clear();
       for (final tile in tiles) {
         if (tile.isPurchasable) {
@@ -673,11 +688,11 @@ class GameViewModel extends ChangeNotifier {
 
       _chanceDeck
         ..clear()
-        ..addAll(BelyBoardRepository.chanceCards)
+        ..addAll(_chanceDeckSource)
         ..shuffle(_random);
       _chestDeck
         ..clear()
-        ..addAll(BelyBoardRepository.chestCards)
+        ..addAll(_chestDeckSource)
         ..shuffle(_random);
 
       _currentPlayerIndex = ((data['currentPlayerIndex'] as int?) ?? 0)
@@ -700,7 +715,6 @@ class GameViewModel extends ChangeNotifier {
       _pendingRentTileIndex = null;
       _winner = null;
       _selectedTileIndex = currentPlayer?.position ?? 0;
-      _selectedBoardId = GameBoardId.fromCode(data['boardId'] as String?);
       _passDeviceHandoffEnabled =
           ((data['passDeviceHandoffEnabled'] as bool?) ?? false) &&
               _players.where((p) => !p.isBot && !p.isBankrupt).length >= 2;
@@ -863,11 +877,11 @@ class GameViewModel extends ChangeNotifier {
 
     _chanceDeck
       ..clear()
-      ..addAll(BelyBoardRepository.chanceCards)
+      ..addAll(_chanceDeckSource)
       ..shuffle(_random);
     _chestDeck
       ..clear()
-      ..addAll(BelyBoardRepository.chestCards)
+      ..addAll(_chestDeckSource)
       ..shuffle(_random);
 
     _currentPlayerIndex = 0;
@@ -1305,11 +1319,11 @@ class GameViewModel extends ChangeNotifier {
     // Seed shuffled event decks so the newly promoted host can draw cards
     _chanceDeck
       ..clear()
-      ..addAll(BelyBoardRepository.chanceCards)
+      ..addAll(_chanceDeckSource)
       ..shuffle(_random);
     _chestDeck
       ..clear()
-      ..addAll(BelyBoardRepository.chestCards)
+      ..addAll(_chestDeckSource)
       ..shuffle(_random);
 
     _trackedAwaitedKey = null;
@@ -1343,11 +1357,11 @@ class GameViewModel extends ChangeNotifier {
 
     _chanceDeck
       ..clear()
-      ..addAll(BelyBoardRepository.chanceCards)
+      ..addAll(_chanceDeckSource)
       ..shuffle(_random);
     _chestDeck
       ..clear()
-      ..addAll(BelyBoardRepository.chestCards)
+      ..addAll(_chestDeckSource)
       ..shuffle(_random);
 
     _trackedAwaitedKey = null;
@@ -1552,6 +1566,12 @@ class GameViewModel extends ChangeNotifier {
       if (c.id == id) return c;
     }
     for (final c in BelyBoardRepository.chestCards) {
+      if (c.id == id) return c;
+    }
+    for (final c in MoscowBoardRepository.chanceCards) {
+      if (c.id == id) return c;
+    }
+    for (final c in MoscowBoardRepository.chestCards) {
       if (c.id == id) return c;
     }
     return null;
@@ -1806,14 +1826,14 @@ class GameViewModel extends ChangeNotifier {
   }
 
   bool ownsFullDistrict(String playerId, DistrictGroup group) {
-    final groupTiles = _boardRepository.tilesInGroup(group);
+    final groupTiles = _tilesInGroup(group);
     return groupTiles.every(
       (tile) => propertyStateOf(tile.index).ownerId == playerId,
     );
   }
 
   bool districtHasNoMortgages(DistrictGroup group) {
-    final groupTiles = _boardRepository.tilesInGroup(group);
+    final groupTiles = _tilesInGroup(group);
     return groupTiles.every((tile) => !propertyStateOf(tile.index).isMortgaged);
   }
 
@@ -1943,8 +1963,7 @@ class GameViewModel extends ChangeNotifier {
       return false;
     }
 
-    final groupStates = _boardRepository
-        .tilesInGroup(group)
+    final groupStates = _tilesInGroup(group)
         .map((t) => propertyStateOf(t.index).level);
     final minLevel = groupStates.reduce(min);
     return state.level <= minLevel;
@@ -1958,8 +1977,7 @@ class GameViewModel extends ChangeNotifier {
     final state = propertyStateOf(tileIndex);
     if (state.ownerId != actorId || state.level <= 0) return false;
 
-    final groupStates = _boardRepository
-        .tilesInGroup(tile.group!)
+    final groupStates = _tilesInGroup(tile.group!)
         .map((t) => propertyStateOf(t.index).level);
     final maxLevel = groupStates.reduce(max);
     return state.level >= maxLevel;
@@ -1975,8 +1993,7 @@ class GameViewModel extends ChangeNotifier {
       return false;
     }
     if (tile.group != null) {
-      final anyBuildings = _boardRepository
-          .tilesInGroup(tile.group!)
+      final anyBuildings = _tilesInGroup(tile.group!)
           .any((t) => propertyStateOf(t.index).level > 0);
       if (anyBuildings) return false;
     }
@@ -2542,7 +2559,7 @@ class GameViewModel extends ChangeNotifier {
         _applyCharge(actor, tile.taxAmount, creditorId: null);
 
       case TileType.chance:
-        final card = _drawCard(_chanceDeck, BelyBoardRepository.chanceCards);
+        final card = _drawCard(_chanceDeck, _chanceDeckSource);
         _activeEventCard = card;
         _phase = TurnPhase.showingEventCard;
         _safeNotify();
@@ -2556,7 +2573,7 @@ class GameViewModel extends ChangeNotifier {
         }
 
       case TileType.chest:
-        final card = _drawCard(_chestDeck, BelyBoardRepository.chestCards);
+        final card = _drawCard(_chestDeck, _chestDeckSource);
         _activeEventCard = card;
         _phase = TurnPhase.showingEventCard;
         _safeNotify();
@@ -2663,7 +2680,7 @@ class GameViewModel extends ChangeNotifier {
     }
     final gen = _sessionGeneration;
     _activeEventCard = null;
-    final deckLabel = card.deck.title;
+    final deckLabel = card.deck.titleFor(_selectedBoardId);
 
     switch (card.effectType) {
       case EventEffectType.cashDelta:
@@ -3184,7 +3201,7 @@ class GameViewModel extends ChangeNotifier {
     var valuation = (tile.price * 0.92).round();
 
     if (tile.group != null) {
-      final groupTiles = _boardRepository.tilesInGroup(tile.group!);
+      final groupTiles = _tilesInGroup(tile.group!);
       final myCount = groupTiles
           .where((t) => propertyStateOf(t.index).ownerId == bot.id)
           .length;
@@ -3229,8 +3246,7 @@ class GameViewModel extends ChangeNotifier {
   List<BoardTile> tradablePropertiesOf(String playerId) {
     return ownedPropertiesOf(playerId).where((tile) {
       if (tile.group == null) return true;
-      return _boardRepository
-          .tilesInGroup(tile.group!)
+      return _tilesInGroup(tile.group!)
           .every((t) => propertyStateOf(t.index).level == 0);
     }).toList(growable: false);
   }
@@ -3708,7 +3724,7 @@ class GameViewModel extends ChangeNotifier {
       valueReceived += baseVal;
 
       if (tile.group != null) {
-        final groupTiles = _boardRepository.tilesInGroup(tile.group!);
+        final groupTiles = _tilesInGroup(tile.group!);
         final botWillOwnAll = groupTiles.every(
           (t) =>
               propertyStateOf(t.index).ownerId == bot.id ||
@@ -3748,7 +3764,7 @@ class GameViewModel extends ChangeNotifier {
           );
         }
 
-        final groupTiles = _boardRepository.tilesInGroup(tile.group!);
+        final groupTiles = _tilesInGroup(tile.group!);
         final proposerWillOwnAll = groupTiles.every(
           (t) =>
               propertyStateOf(t.index).ownerId == proposer.id ||
@@ -4449,11 +4465,10 @@ class GameViewModel extends ChangeNotifier {
 
   void _executeBotBuyDecision(Player bot, BoardTile tile) {
     final completesDistrict = tile.group != null &&
-        _boardRepository
-                .tilesInGroup(tile.group!)
+        _tilesInGroup(tile.group!)
                 .where((t) => propertyStateOf(t.index).ownerId == bot.id)
                 .length ==
-            _boardRepository.tilesInGroup(tile.group!).length - 1;
+            _tilesInGroup(tile.group!).length - 1;
 
     final safetyReserve = completesDistrict ? 40 : 110;
     if (bot.cash >= tile.price + safetyReserve ||
@@ -4547,7 +4562,7 @@ class GameViewModel extends ChangeNotifier {
     final botTradable = tradablePropertiesOf(bot.id).map((t) => t.index).toSet();
 
     for (final group in DistrictGroup.values) {
-      final groupTiles = _boardRepository.tilesInGroup(group);
+      final groupTiles = _tilesInGroup(group);
       final ownedByBot = groupTiles
           .where((t) => propertyStateOf(t.index).ownerId == bot.id)
           .toList();
@@ -4571,7 +4586,7 @@ class GameViewModel extends ChangeNotifier {
       for (final candidateIdx in botTradable) {
         final cand = tiles[candidateIdx];
         if (cand.group == null || cand.group == group) continue;
-        final cgTiles = _boardRepository.tilesInGroup(cand.group!);
+        final cgTiles = _tilesInGroup(cand.group!);
         final botInCg = cgTiles
             .where((t) => propertyStateOf(t.index).ownerId == bot.id)
             .length;

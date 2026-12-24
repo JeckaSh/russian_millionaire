@@ -5,6 +5,7 @@ import 'package:flame/components.dart';
 import 'package:flutter/material.dart';
 
 import '../../../../domain/models/board_tile.dart';
+import '../../../../domain/models/game_board_map.dart';
 import '../../../../domain/models/trade_and_auction_models.dart';
 import '../view_models/game_view_model.dart';
 import 'board_layout_geometry.dart';
@@ -67,27 +68,32 @@ class MonopolyBoardComponent extends PositionComponent {
     const c = BoardLayoutGeometry.cornerSize;
     const span = BoardLayoutGeometry.boardSize - c * 2;
     const innerRect = Rect.fromLTWH(c, c, span, span);
+    final isMoscow = viewModel.selectedBoardId == GameBoardId.moscow;
 
-    _drawSchematicCityMap(canvas, innerRect);
+    if (isMoscow) {
+      _drawMoscowSchematicCityMap(canvas, innerRect);
+    } else {
+      _drawSchematicCityMap(canvas, innerRect);
+    }
 
     // Inner cartographic frame
     canvas.drawRect(
       innerRect.deflate(12),
       Paint()
-        ..color = const Color(0x440284C7)
+        ..color = isMoscow ? const Color(0x44DC2626) : const Color(0x440284C7)
         ..style = PaintingStyle.stroke
         ..strokeWidth = 2,
     );
 
-    // Card decks: Бельская правда (top-left) & Администрация города (bottom-right)
+    // Card decks: newspaper (top-left) & city administration (bottom-right)
     _drawDeckSlot(
       canvas,
       center: const Offset(c + 205, c + 195),
       angle: -0.35,
       cardWidth: 236,
-      title: 'БЕЛЬСКАЯ\nПРАВДА',
+      title: isMoscow ? 'ВЕЧЕРНЯЯ\nМОСКВА' : 'БЕЛЬСКАЯ\nПРАВДА',
       titleFontSize: 20,
-      subtitle: 'Районная газета',
+      subtitle: isMoscow ? 'Городская газета' : 'Районная газета',
       accent: const Color(0xFF0284C7),
     );
     _drawDeckSlot(
@@ -95,9 +101,9 @@ class MonopolyBoardComponent extends PositionComponent {
       center: const Offset(c + span - 210, c + span - 195),
       angle: -0.35,
       cardWidth: 252,
-      title: 'АДМИНИСТРАЦИЯ\nГОРОДА',
+      title: isMoscow ? 'МЭРИЯ\nМОСКВЫ' : 'АДМИНИСТРАЦИЯ\nГОРОДА',
       titleFontSize: 18,
-      subtitle: 'Муниципальный округ',
+      subtitle: isMoscow ? 'Столица России' : 'Муниципальный округ',
       accent: const Color(0xFF0D9488),
     );
 
@@ -120,12 +126,15 @@ class MonopolyBoardComponent extends PositionComponent {
         ),
     );
 
-    // Central icon: Memorial stone monument with founding year 1359
-    _drawFoundingStoneEmblem(canvas, center - const Offset(0, 88));
+    if (isMoscow) {
+      _drawMoscowKremlinEmblem(canvas, center - const Offset(0, 88));
+    } else {
+      _drawFoundingStoneEmblem(canvas, center - const Offset(0, 88));
+    }
 
     _paintText(
       canvas,
-      text: 'БЕЛЫЙ',
+      text: isMoscow ? 'МОСКВА' : 'БЕЛЫЙ',
       center: center + const Offset(0, 8),
       maxWidth: 520,
       style: const TextStyle(
@@ -137,7 +146,9 @@ class MonopolyBoardComponent extends PositionComponent {
     );
     _paintText(
       canvas,
-      text: 'РУССКИЙ МИЛЛИОНЕР • ТВЕРСКАЯ ОБЛ.',
+      text: isMoscow
+          ? 'РУССКИЙ МИЛЛИОНЕР • СТОЛИЦА'
+          : 'РУССКИЙ МИЛЛИОНЕР • ТВЕРСКАЯ ОБЛ.',
       center: center + const Offset(0, 56),
       maxWidth: 640,
       style: const TextStyle(
@@ -154,6 +165,194 @@ class MonopolyBoardComponent extends PositionComponent {
         ..color = const Color(0xFF1E293B)
         ..style = PaintingStyle.stroke
         ..strokeWidth = 3.5,
+    );
+  }
+
+  /// Renders a stylized vector city map of Moscow (concentric rings, radial
+  /// avenues, Moscow River bend, Zaryadye & Gorky parks, and Moscow-City).
+  void _drawMoscowSchematicCityMap(Canvas canvas, Rect innerRect) {
+    final landPaint = Paint()
+      ..shader = ui.Gradient.radial(
+        innerRect.center,
+        innerRect.width * 0.72,
+        const <Color>[Color(0xFFF6F8FC), Color(0xFFE5ECF6)],
+      );
+    canvas.drawRect(innerRect, landPaint);
+
+    canvas.save();
+    canvas.clipRect(innerRect);
+
+    final mapCenter = innerRect.center - const Offset(0, 18);
+
+    // Concentric Moscow rings (Boulevard Ring, Garden Ring, TTK)
+    final ringPaint = Paint()
+      ..color = const Color(0xFF94A3B8).withValues(alpha: 0.35)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 6.5;
+    canvas.drawCircle(mapCenter, 130, ringPaint);
+    canvas.drawCircle(
+      mapCenter,
+      235,
+      Paint()
+        ..color = const Color(0xFFCBD5E1)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 9.0,
+    );
+    canvas.drawCircle(
+      mapCenter,
+      365,
+      Paint()
+        ..color = const Color(0xFFCBD5E1)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 7.0,
+    );
+
+    // Radial avenues
+    final avenuePaint = Paint()
+      ..color = const Color(0xFFFFFFFF).withValues(alpha: 0.85)
+      ..strokeWidth = 7.5;
+    for (var i = 0; i < 8; i++) {
+      final angle = i * pi / 4;
+      canvas.drawLine(
+        mapCenter,
+        mapCenter + Offset(cos(angle) * 560, sin(angle) * 560),
+        avenuePaint,
+      );
+    }
+
+    // Green parks: Zaryadye, Gorky Park, Sokolniki, Vorobyovy Gory
+    final parkPaint = Paint()..color = const Color(0xFFD1FAE5);
+    canvas.drawOval(
+      Rect.fromCenter(center: mapCenter + const Offset(62, 55), width: 120, height: 68),
+      parkPaint,
+    );
+    canvas.drawOval(
+      Rect.fromCenter(center: const Offset(315, 795), width: 165, height: 95),
+      parkPaint,
+    );
+    canvas.drawOval(
+      Rect.fromCenter(center: const Offset(920, 310), width: 190, height: 115),
+      parkPaint,
+    );
+
+    // Moscow River S-curve
+    final riverPath = Path()
+      ..moveTo(innerRect.left - 10, 415)
+      ..cubicTo(340, 455, 360, 740, 560, 680)
+      ..cubicTo(740, 625, 810, 780, innerRect.right + 10, 720);
+    canvas.drawPath(
+      riverPath,
+      Paint()
+        ..color = const Color(0xFF7DD3FC)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 34
+        ..strokeCap = StrokeCap.round,
+    );
+    canvas.drawPath(
+      riverPath,
+      Paint()
+        ..color = const Color(0xFF93C5FD)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 22
+        ..strokeCap = StrokeCap.round,
+    );
+
+    // Moscow-City skyscraper cluster accent (west river bend)
+    const cityBlocks = <Rect>[
+      Rect.fromLTWH(290, 490, 22, 44),
+      Rect.fromLTWH(318, 474, 24, 60),
+      Rect.fromLTWH(348, 496, 20, 38),
+    ];
+    for (final b in cityBlocks) {
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(b, const Radius.circular(4)),
+        Paint()..color = const Color(0xFF38BDF8).withValues(alpha: 0.45),
+      );
+    }
+
+    canvas.restore();
+  }
+
+  /// Central emblem depicting Moscow Spasskaya Tower with ruby star and "1147".
+  void _drawMoscowKremlinEmblem(Canvas canvas, Offset center) {
+    final badgeRect = Rect.fromCenter(center: center, width: 118, height: 118);
+    final rrect =
+        RRect.fromRectAndRadius(badgeRect, const Radius.circular(28));
+    canvas.drawRRect(
+      rrect.shift(const Offset(0, 5)),
+      Paint()..color = const Color(0x280F172A),
+    );
+    canvas.drawRRect(
+      rrect,
+      Paint()
+        ..shader = ui.Gradient.linear(
+          badgeRect.topLeft,
+          badgeRect.bottomRight,
+          const <Color>[Color(0xFF1E1B4B), Color(0xFF7F1D1D)],
+        ),
+    );
+    canvas.drawRRect(
+      rrect,
+      Paint()
+        ..color = const Color(0xFFFBBF24)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 3.2,
+    );
+
+    // Tower base + spire
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromCenter(center: center + const Offset(0, 14), width: 38, height: 42),
+        const Radius.circular(3),
+      ),
+      Paint()..color = const Color(0xFFE2E8F0),
+    );
+    // Clock dial
+    canvas.drawCircle(
+      center + const Offset(0, 4),
+      7.5,
+      Paint()..color = const Color(0xFF0F172A),
+    );
+    canvas.drawCircle(
+      center + const Offset(0, 4),
+      5.5,
+      Paint()..color = const Color(0xFFFBBF24),
+    );
+    // Tent roof spire
+    final spire = Path()
+      ..moveTo(center.dx - 17, center.dy - 7)
+      ..lineTo(center.dx, center.dy - 36)
+      ..lineTo(center.dx + 17, center.dy - 7)
+      ..close();
+    canvas.drawPath(spire, Paint()..color = const Color(0xFF10B981));
+    // Ruby star on top
+    canvas.drawCircle(
+      center + const Offset(0, -39),
+      5.5,
+      Paint()..color = const Color(0xFFEF4444),
+    );
+
+    // Founding year plaque 1147
+    final plaque = Rect.fromCenter(
+      center: center + const Offset(0, 40),
+      width: 64,
+      height: 18,
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(plaque, const Radius.circular(6)),
+      Paint()..color = const Color(0xFF0F172A),
+    );
+    _paintText(
+      canvas,
+      text: '1147',
+      center: plaque.center,
+      maxWidth: 60,
+      style: const TextStyle(
+        color: Color(0xFFFBBF24),
+        fontSize: 12,
+        fontWeight: FontWeight.w900,
+        letterSpacing: 1.5,
+      ),
     );
   }
 
@@ -860,6 +1059,7 @@ class MonopolyBoardComponent extends PositionComponent {
   }
 
   void _drawCornerContent(Canvas canvas, BoardTile tile, Rect r) {
+    final isMoscow = viewModel.selectedBoardId == GameBoardId.moscow;
     switch (tile.type) {
       case TileType.start:
         canvas.drawCircle(
@@ -881,7 +1081,9 @@ class MonopolyBoardComponent extends PositionComponent {
         );
         _paintText(
           canvas,
-          text: 'Въезд в Белый\n+200 млн',
+          text: isMoscow
+              ? 'Въезд в Москву\n+200 млн'
+              : 'Въезд в Белый\n+200 млн',
           center: r.center + const Offset(0, 26),
           maxWidth: r.width - 18,
           style: const TextStyle(
@@ -948,7 +1150,7 @@ class MonopolyBoardComponent extends PositionComponent {
         );
         _paintText(
           canvas,
-          text: 'ПАРК\nОТДЫХА',
+          text: isMoscow ? 'ПАРК\nЗАРЯДЬЕ' : 'ПАРК\nОТДЫХА',
           center: r.center - const Offset(0, 14),
           maxWidth: r.width - 20,
           style: const TextStyle(
@@ -960,7 +1162,7 @@ class MonopolyBoardComponent extends PositionComponent {
         );
         _paintText(
           canvas,
-          text: 'Набережная Обши',
+          text: isMoscow ? 'У стен Кремля' : 'Набережная Обши',
           center: r.center + const Offset(0, 44),
           maxWidth: r.width - 16,
           style: const TextStyle(
