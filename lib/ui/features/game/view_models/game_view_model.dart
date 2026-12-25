@@ -14,6 +14,7 @@ import '../../../../domain/models/game_board_map.dart';
 import '../../../../domain/models/match_analytics_models.dart';
 import '../../../../domain/models/multiplayer_models.dart';
 import '../../../../domain/models/player.dart';
+import '../../../../domain/models/player_reaction.dart';
 import '../../../../domain/models/trade_and_auction_models.dart';
 
 enum TurnPhase {
@@ -350,6 +351,82 @@ class GameViewModel extends ChangeNotifier {
   void Function(String playerId)? _onPlayerInactivityTimeout;
   int _snapshotSeq = 0;
   int _lastAppliedSnapshotSeq = -1;
+
+  final Map<String, PlayerReactionEvent> _activeReactions =
+      <String, PlayerReactionEvent>{};
+  final Map<String, Timer> _reactionTimers = <String, Timer>{};
+  int _reactionSeq = 0;
+
+  PlayerReactionEvent? activeReactionFor(String playerId) =>
+      _activeReactions[playerId];
+
+  void sendQuickReaction(QuickReactionKind kind) {
+    if (_phase == TurnPhase.setup || _phase == TurnPhase.gameOver) return;
+    if (_isSpectator) return;
+
+    String? actorId;
+    if (_isMultiplayer) {
+      actorId = _localPlayerId;
+    } else {
+      final cur = currentPlayer;
+      if (cur != null && !cur.isBot) {
+        actorId = cur.id;
+      } else {
+        for (final p in _players) {
+          if (!p.isBot && !p.isBankrupt) {
+            actorId = p.id;
+            break;
+          }
+        }
+      }
+    }
+    if (actorId == null) return;
+
+    if (_isMultiplayer && !_isMultiplayerHost) {
+      _triggerPlayerReaction(actorId, kind, broadcast: false);
+      _onSendRemoteAction?.call(
+        RemotePlayerAction(type: 'reaction', amount: kind.index),
+      );
+      return;
+    }
+    _triggerPlayerReaction(actorId, kind, broadcast: true);
+  }
+
+  void _triggerPlayerReaction(
+    String playerId,
+    QuickReactionKind kind, {
+    required bool broadcast,
+    int? explicitSeq,
+    int? explicitCreatedAtMs,
+  }) {
+    if (playerById(playerId) == null) return;
+    _reactionSeq = max(_reactionSeq + 1, explicitSeq ?? 0);
+    final event = PlayerReactionEvent(
+      playerId: playerId,
+      kind: kind,
+      seq: explicitSeq ?? _reactionSeq,
+      createdAtMs:
+          explicitCreatedAtMs ?? DateTime.now().millisecondsSinceEpoch,
+    );
+    _activeReactions[playerId] = event;
+    _reactionTimers.remove(playerId)?.cancel();
+    _reactionTimers[playerId] = Timer(
+      const Duration(milliseconds: 3800),
+      () {
+        if (_disposed) return;
+        final current = _activeReactions[playerId];
+        if (current != null && current.seq == event.seq) {
+          _activeReactions.remove(playerId);
+          _reactionTimers.remove(playerId);
+          _safeNotify();
+        }
+      },
+    );
+    _safeNotify();
+    if (broadcast && _onBroadcastSnapshot != null && _isMultiplayerHost) {
+      _onBroadcastSnapshot!(exportMultiplayerSnapshot());
+    }
+  }
 
   Timer? _inactivityCheckTimer;
   DateTime? _inactivityDeadline;
@@ -1458,6 +1535,7 @@ class GameViewModel extends ChangeNotifier {
       'phaseBeforeTrade': _phaseBeforeTrade.index,
       'banner': _latestBanner?.toJson(),
       'cameraFocus': _latestCameraFocus?.toJson(),
+      'reactions': _activeReactions.values.map((r) => r.toJson()).toList(),
       'pendingCreditorId': _pendingCreditorId,
       'winnerId': _winner?.id,
       'turnNumber': _turnNumber,
@@ -1615,6 +1693,26 @@ class GameViewModel extends ChangeNotifier {
       }
     }
 
+    final rawReactions =
+        snapshot['reactions'] as List<dynamic>? ?? const <dynamic>[];
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    for (final item in rawReactions) {
+      if (item is! Map<String, dynamic>) continue;
+      final parsed = PlayerReactionEvent.fromJson(item);
+      if (parsed.playerId.isEmpty) continue;
+      if (nowMs - parsed.createdAtMs > 4000) continue;
+      final existing = _activeReactions[parsed.playerId];
+      if (existing == null || parsed.seq > existing.seq) {
+        _triggerPlayerReaction(
+          parsed.playerId,
+          parsed.kind,
+          broadcast: false,
+          explicitSeq: parsed.seq,
+          explicitCreatedAtMs: parsed.createdAtMs,
+        );
+      }
+    }
+
     final winnerId = snapshot['winnerId'] as String?;
     _winner = playerById(winnerId);
 
@@ -1700,6 +1798,18 @@ class GameViewModel extends ChangeNotifier {
 
     if (action.type == 'activity_ping') {
       recordPlayerActivity(playerId);
+      return;
+    }
+    if (action.type == 'reaction') {
+      final kindIdx = (action.amount ?? 0).clamp(
+        0,
+        QuickReactionKind.values.length - 1,
+      );
+      _triggerPlayerReaction(
+        playerId,
+        QuickReactionKind.values[kindIdx],
+        broadcast: true,
+      );
       return;
     }
 
@@ -4963,12 +5073,20 @@ class GameViewModel extends ChangeNotifier {
   void pauseTimersOnScreenDispose() {
     _inactivityCheckTimer?.cancel();
     _inactivityCheckTimer = null;
+    for (final t in _reactionTimers.values) {
+      t.cancel();
+    }
+    _reactionTimers.clear();
   }
 
   @override
   void dispose() {
     _disposed = true;
     _cancelInactivityTimer();
+    for (final t in _reactionTimers.values) {
+      t.cancel();
+    }
+    _reactionTimers.clear();
     super.dispose();
   }
 }

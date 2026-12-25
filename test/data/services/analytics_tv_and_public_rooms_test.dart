@@ -47,6 +47,7 @@ void main() {
           BelyMonopolyApp(
             viewModel: vm,
             settingsService: settings,
+            enableAuthGate: false,
           ),
         );
         await tester.pump();
@@ -196,6 +197,7 @@ void main() {
             viewModel: tvVm,
             multiplayerService: tvMp,
             settingsService: tvSettings,
+            enableAuthGate: false,
             initialUri: Uri.parse(
               'https://jeckash.github.io/white_city_monopoly/?room=777888&tv=1',
             ),

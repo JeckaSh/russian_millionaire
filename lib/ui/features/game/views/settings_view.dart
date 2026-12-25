@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../../data/services/local_auth_database.dart';
 import '../../../../data/services/settings_service.dart';
 import '../../../../domain/models/player.dart';
 import '../../../core/app_theme.dart';
@@ -10,10 +11,12 @@ class SettingsView extends StatefulWidget {
   const SettingsView({
     super.key,
     required this.settingsService,
+    this.authDatabase,
     required this.onBack,
   });
 
   final SettingsService settingsService;
+  final LocalAuthDatabase? authDatabase;
   final VoidCallback onBack;
 
   @override
@@ -397,6 +400,61 @@ class _SettingsViewState extends State<SettingsView> {
                           ),
                         ),
                         const SizedBox(height: 8),
+                        if (widget.authDatabase?.currentUser != null) ...<Widget>[
+                          GlassPanel(
+                            padding: const EdgeInsets.all(14),
+                            child: Row(
+                              children: <Widget>[
+                                const Icon(
+                                  Icons.verified_user_rounded,
+                                  color: AppTheme.emerald,
+                                  size: 20,
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: <Widget>[
+                                      const Text(
+                                        'Аккаунт',
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          color: AppTheme.mutedText,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                      Text(
+                                        widget.authDatabase!.currentUser!.email,
+                                        style: const TextStyle(
+                                          fontSize: 13.5,
+                                          fontWeight: FontWeight.w800,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                TextButton.icon(
+                                  onPressed: () =>
+                                      widget.authDatabase!.logout(),
+                                  icon: const Icon(
+                                    Icons.logout_rounded,
+                                    size: 17,
+                                    color: AppTheme.dangerLight,
+                                  ),
+                                  label: const Text(
+                                    'Выйти',
+                                    style: TextStyle(
+                                      color: AppTheme.dangerLight,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                        ],
                         GameActionButton(
                           label: 'Вернуться в главное меню',
                           icon: Icons.arrow_back_rounded,

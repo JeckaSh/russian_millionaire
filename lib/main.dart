@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'data/services/custom_board_service.dart';
+import 'data/services/local_auth_database.dart';
 import 'data/services/multiplayer_service.dart';
 import 'data/services/pwa_install_service.dart';
 import 'data/services/room_invite_helper.dart';
@@ -10,6 +11,7 @@ import 'data/services/web_platform_bridge.dart';
 import 'domain/models/multiplayer_models.dart';
 import 'domain/models/player.dart';
 import 'ui/core/app_theme.dart';
+import 'ui/features/auth/views/auth_screen.dart';
 import 'ui/features/game/view_models/game_view_model.dart';
 import 'ui/features/game/views/game_screen.dart';
 
@@ -35,6 +37,8 @@ class BelyMonopolyApp extends StatefulWidget {
     this.settingsService,
     this.multiplayerService,
     this.customBoardService,
+    this.authDatabase,
+    this.enableAuthGate = true,
     this.initialUri,
   });
 
@@ -43,6 +47,8 @@ class BelyMonopolyApp extends StatefulWidget {
   final SettingsService? settingsService;
   final MultiplayerService? multiplayerService;
   final CustomBoardService? customBoardService;
+  final LocalAuthDatabase? authDatabase;
+  final bool enableAuthGate;
   final Uri? initialUri;
 
   @override
@@ -55,10 +61,12 @@ class _BelyMonopolyAppState extends State<BelyMonopolyApp> {
   late final SettingsService _settingsService;
   late final MultiplayerService _multiplayerService;
   late final CustomBoardService _customBoardService;
+  late final LocalAuthDatabase _authDatabase;
   late final bool _ownsViewModel;
   late final bool _ownsSettings;
   late final bool _ownsMultiplayer;
   late final bool _ownsCustomBoards;
+  late final bool _ownsAuthDatabase;
   String? _initialInviteRoomCode;
   bool _initialInviteAsSpectator = false;
   int _lastRecordedStatsToken = 0;
@@ -70,12 +78,14 @@ class _BelyMonopolyAppState extends State<BelyMonopolyApp> {
     _ownsSettings = widget.settingsService == null;
     _ownsMultiplayer = widget.multiplayerService == null;
     _ownsCustomBoards = widget.customBoardService == null;
+    _ownsAuthDatabase = widget.authDatabase == null;
 
     _viewModel = widget.viewModel ?? GameViewModel();
     _pwaService = widget.pwaInstallService ?? PwaInstallService();
     _settingsService = widget.settingsService ?? SettingsService();
     _multiplayerService = widget.multiplayerService ?? MultiplayerService();
     _customBoardService = widget.customBoardService ?? CustomBoardService();
+    _authDatabase = widget.authDatabase ?? LocalAuthDatabase();
 
     _multiplayerService.attachViewModel(_viewModel);
     _lastRecordedStatsToken = _viewModel.completedMatchStatsToken;
@@ -98,8 +108,14 @@ class _BelyMonopolyAppState extends State<BelyMonopolyApp> {
       _viewModel.initialize(),
       _settingsService.initialize(),
       _customBoardService.initialize(),
+      _authDatabase.initialize(),
     ]);
     if (!mounted) return;
+    final currentUser = _authDatabase.currentUser;
+    if (currentUser != null &&
+        _settingsService.nickname != currentUser.nickname) {
+      await _settingsService.setNickname(currentUser.nickname);
+    }
 
     // 1. Attempt seamless session recovery from sessionStorage (< 65s after F5 / swipe refresh)
     if (_multiplayerService.status == MultiplayerStatus.idle &&
@@ -135,6 +151,7 @@ class _BelyMonopolyAppState extends State<BelyMonopolyApp> {
 
   void _syncLobbyNickname() {
     _multiplayerService.updateMyNickname(_settingsService.nickname);
+    _authDatabase.updateCurrentNickname(_settingsService.nickname);
   }
 
   void _handleViewModelMatchCompletion() {
@@ -185,23 +202,54 @@ class _BelyMonopolyAppState extends State<BelyMonopolyApp> {
     if (_ownsCustomBoards) {
       _customBoardService.dispose();
     }
+    if (_ownsAuthDatabase) {
+      _authDatabase.dispose();
+    }
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final gameScreen = GameScreen(
+      viewModel: _viewModel,
+      pwaService: _pwaService,
+      settingsService: _settingsService,
+      multiplayerService: _multiplayerService,
+      customBoardService: _customBoardService,
+      authDatabase: _authDatabase,
+      initialInviteRoomCode: _initialInviteRoomCode,
+    );
+
     return MaterialApp(
       title: 'Русский Миллионер',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.buildTheme(),
-      home: GameScreen(
-        viewModel: _viewModel,
-        pwaService: _pwaService,
-        settingsService: _settingsService,
-        multiplayerService: _multiplayerService,
-        customBoardService: _customBoardService,
-        initialInviteRoomCode: _initialInviteRoomCode,
-      ),
+      home: widget.enableAuthGate
+          ? ListenableBuilder(
+              listenable: _authDatabase,
+              builder: (context, _) {
+                if (!_authDatabase.isInitialized) {
+                  return Scaffold(
+                    body: Container(
+                      decoration: AppTheme.screenBackdropDecoration,
+                      child: const Center(
+                        child: CircularProgressIndicator(color: AppTheme.gold),
+                      ),
+                    ),
+                  );
+                }
+                if (!_authDatabase.isAuthenticated) {
+                  return AuthScreen(
+                    authDatabase: _authDatabase,
+                    onAuthenticated: (user) {
+                      _settingsService.setNickname(user.nickname);
+                    },
+                  );
+                }
+                return gameScreen;
+              },
+            )
+          : gameScreen,
     );
   }
 }

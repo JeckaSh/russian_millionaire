@@ -2,6 +2,7 @@ import 'package:flame/game.dart';
 import 'package:flutter/material.dart';
 
 import '../../../../data/services/custom_board_service.dart';
+import '../../../../data/services/local_auth_database.dart';
 import '../../../../data/services/multiplayer_service.dart';
 import '../../../../data/services/pwa_install_service.dart';
 import '../../../../data/services/room_invite_helper.dart';
@@ -10,6 +11,7 @@ import '../../../../domain/models/chronicle_entry.dart';
 import '../../../../domain/models/event_card.dart';
 import '../../../../domain/models/multiplayer_models.dart';
 import '../../../../domain/models/player.dart';
+import '../../../../domain/models/player_reaction.dart';
 import '../../../core/app_theme.dart';
 import '../../../core/widgets/game_ui_kit.dart';
 import '../../../core/widgets/qr_code_view.dart';
@@ -48,6 +50,7 @@ class GameScreen extends StatefulWidget {
     required this.settingsService,
     required this.multiplayerService,
     this.customBoardService,
+    this.authDatabase,
     this.initialInviteRoomCode,
   });
 
@@ -56,6 +59,7 @@ class GameScreen extends StatefulWidget {
   final SettingsService settingsService;
   final MultiplayerService multiplayerService;
   final CustomBoardService? customBoardService;
+  final LocalAuthDatabase? authDatabase;
   final String? initialInviteRoomCode;
 
   @override
@@ -68,6 +72,7 @@ class _GameScreenState extends State<GameScreen> {
   late final bool _ownsCustomBoardService;
   _MenuSection _section = _MenuSection.mainMenu;
   bool _handledInitialInviteRoute = false;
+  bool _reactionWheelOpen = false;
 
   @override
   void initState() {
@@ -138,6 +143,7 @@ class _GameScreenState extends State<GameScreen> {
           if (_section == _MenuSection.settings) {
             menuScreen = SettingsView(
               settingsService: widget.settingsService,
+              authDatabase: widget.authDatabase,
               onBack: () => setState(() => _section = _MenuSection.mainMenu),
             );
           } else if (_section == _MenuSection.constructor) {
@@ -944,9 +950,10 @@ class _GameScreenState extends State<GameScreen> {
         : null;
 
     return SizedBox(
-      height: 64,
+      height: 70,
       child: ListView.separated(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        clipBehavior: Clip.none,
+        padding: const EdgeInsets.fromLTRB(10, 12, 10, 5),
         scrollDirection: Axis.horizontal,
         itemCount: widget.viewModel.players.length,
         separatorBuilder: (_, _) => const SizedBox(width: 8),
@@ -956,94 +963,100 @@ class _GameScreenState extends State<GameScreen> {
           final isBidding = player.id == auctionBidderId;
           final ownedCount =
               widget.viewModel.ownedPropertiesOf(player.id).length;
+          final reaction = widget.viewModel.activeReactionFor(player.id);
 
-          return InkWell(
-            borderRadius: BorderRadius.circular(15),
-            onTap: () => showPlayerPortfolioSheet(
-              context,
-              viewModel: widget.viewModel,
-              player: player,
-            ),
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 200),
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              decoration: BoxDecoration(
-                gradient: isActive
-                    ? LinearGradient(
-                        colors: <Color>[
-                          player.color.withValues(alpha: 0.28),
-                          AppTheme.surfaceElevated,
-                        ],
-                      )
-                    : null,
-                color: isActive ? null : AppTheme.surfaceCard,
+          return Stack(
+            clipBehavior: Clip.none,
+            children: <Widget>[
+              InkWell(
                 borderRadius: BorderRadius.circular(15),
-                border: Border.all(
-                  color: isBidding
-                      ? AppTheme.amberLight
-                      : (isActive ? player.color : Colors.white12),
-                  width: (isActive || isBidding) ? 1.9 : 1.0,
+                onTap: () => showPlayerPortfolioSheet(
+                  context,
+                  viewModel: widget.viewModel,
+                  player: player,
                 ),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  CircleAvatar(
-                    radius: 13.5,
-                    backgroundColor:
-                        player.isBankrupt ? Colors.grey : player.color,
-                    child: Icon(
-                      player.token.icon,
-                      size: 15,
-                      color: Colors.white,
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 200),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(
+                    gradient: isActive
+                        ? LinearGradient(
+                            colors: <Color>[
+                              player.color.withValues(alpha: 0.28),
+                              AppTheme.surfaceElevated,
+                            ],
+                          )
+                        : null,
+                    color: isActive ? null : AppTheme.surfaceCard,
+                    borderRadius: BorderRadius.circular(15),
+                    border: Border.all(
+                      color: isBidding
+                          ? AppTheme.amberLight
+                          : (isActive ? player.color : Colors.white12),
+                      width: (isActive || isBidding) ? 1.9 : 1.0,
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
                     children: <Widget>[
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
+                      CircleAvatar(
+                        radius: 13.5,
+                        backgroundColor:
+                            player.isBankrupt ? Colors.grey : player.color,
+                        child: Icon(
+                          player.token.icon,
+                          size: 15,
+                          color: Colors.white,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: <Widget>[
-                          if (widget.viewModel.phase !=
-                              TurnPhase.determiningOrder) ...<Widget>[
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 4.5,
-                                vertical: 0.5,
-                              ),
-                              decoration: BoxDecoration(
-                                color: Colors.white10,
-                                borderRadius: BorderRadius.circular(5),
-                              ),
-                              child: Text(
-                                '#${index + 1}',
-                                style: const TextStyle(
-                                  fontSize: 9.5,
-                                  fontWeight: FontWeight.w900,
-                                  color: AppTheme.goldLight,
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              if (widget.viewModel.phase !=
+                                  TurnPhase.determiningOrder) ...<Widget>[
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 4.5,
+                                    vertical: 0.5,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white10,
+                                    borderRadius: BorderRadius.circular(5),
+                                  ),
+                                  child: Text(
+                                    '#${index + 1}',
+                                    style: const TextStyle(
+                                      fontSize: 9.5,
+                                      fontWeight: FontWeight.w900,
+                                      color: AppTheme.goldLight,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 4),
+                              ],
+                              Text(
+                                widget.viewModel.isMultiplayer &&
+                                        player.id ==
+                                            widget.viewModel.localPlayerId
+                                    ? '${player.name} (вы)'
+                                    : player.name,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w800,
+                                  decoration: player.isBankrupt
+                                      ? TextDecoration.lineThrough
+                                      : null,
                                 ),
                               ),
-                            ),
-                            const SizedBox(width: 4),
-                          ],
-                          Text(
-                            widget.viewModel.isMultiplayer &&
-                                    player.id == widget.viewModel.localPlayerId
-                                ? '${player.name} (вы)'
-                                : player.name,
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w800,
-                              decoration: player.isBankrupt
-                                  ? TextDecoration.lineThrough
-                                  : null,
-                            ),
-                          ),
-                          if (player.isBot) ...<Widget>[
-                            const SizedBox(width: 4),
-                            const Text(
+                              if (player.isBot) ...<Widget>[
+                                const SizedBox(width: 4),
+                                const Text(
                               'ИИ',
                               style: TextStyle(
                                 fontSize: 9.5,
@@ -1104,6 +1117,19 @@ class _GameScreenState extends State<GameScreen> {
                 ],
               ),
             ),
+          ),
+              if (reaction != null)
+                Positioned(
+                  top: -12,
+                  right: 4,
+                  child: IgnorePointer(
+                    child: _PlayerReactionBubble(
+                      label: reaction.kind.bubbleLabel,
+                      accent: player.color,
+                    ),
+                  ),
+                ),
+            ],
           );
         },
       ),
@@ -1292,6 +1318,24 @@ class _GameScreenState extends State<GameScreen> {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
+              if (!widget.viewModel.isSpectator) ...<Widget>[
+                IconButton(
+                  tooltip: 'Быстрые реакции',
+                  visualDensity: VisualDensity.compact,
+                  icon: Icon(
+                    _reactionWheelOpen
+                        ? Icons.close_rounded
+                        : Icons.emoji_emotions_outlined,
+                    color: _reactionWheelOpen
+                        ? AppTheme.goldLight
+                        : AppTheme.ivory,
+                    size: 19,
+                  ),
+                  onPressed: () =>
+                      setState(() => _reactionWheelOpen = !_reactionWheelOpen),
+                ),
+                Container(width: 1, height: 18, color: Colors.white12),
+              ],
               IconButton(
                 tooltip: heatmap
                     ? 'Скрыть тепловую карту инвестора'
@@ -1333,6 +1377,15 @@ class _GameScreenState extends State<GameScreen> {
             ],
           ),
         ),
+        if (_reactionWheelOpen && !widget.viewModel.isSpectator) ...<Widget>[
+          const SizedBox(height: 6),
+          _ReactionWheelPanel(
+            onSelect: (kind) {
+              setState(() => _reactionWheelOpen = false);
+              widget.viewModel.sendQuickReaction(kind);
+            },
+          ),
+        ],
         if (heatmap) ...<Widget>[
           const SizedBox(height: 6),
           Container(
@@ -2424,6 +2477,102 @@ class _HeatmapLegendDot extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _PlayerReactionBubble extends StatelessWidget {
+  const _PlayerReactionBubble({
+    required this.label,
+    required this.accent,
+  });
+
+  final String label;
+  final Color accent;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: AppTheme.ivory,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: accent, width: 1.6),
+        boxShadow: const <BoxShadow>[
+          BoxShadow(
+            color: Colors.black45,
+            blurRadius: 6,
+            offset: Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Text(
+        label,
+        style: const TextStyle(
+          color: Color(0xFF0F172A),
+          fontSize: 10.5,
+          fontWeight: FontWeight.w900,
+        ),
+      ),
+    );
+  }
+}
+
+class _ReactionWheelPanel extends StatelessWidget {
+  const _ReactionWheelPanel({required this.onSelect});
+
+  final ValueChanged<QuickReactionKind> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      constraints: const BoxConstraints(maxWidth: 270),
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        color: AppTheme.surfaceCard.withValues(alpha: 0.96),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: AppTheme.gold.withValues(alpha: 0.45)),
+        boxShadow: const <BoxShadow>[
+          BoxShadow(
+            color: Colors.black54,
+            blurRadius: 14,
+            offset: Offset(0, 6),
+          ),
+        ],
+      ),
+      child: Wrap(
+        spacing: 6,
+        runSpacing: 6,
+        alignment: WrapAlignment.center,
+        children: <Widget>[
+          for (final kind in QuickReactionKind.values)
+            Tooltip(
+              message: kind.tooltip,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(999),
+                onTap: () => onSelect(kind),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppTheme.surfaceElevated,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: Colors.white12),
+                  ),
+                  child: Text(
+                    kind.bubbleLabel,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 }

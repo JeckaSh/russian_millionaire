@@ -33,6 +33,9 @@ class PlayerTokenComponent extends PositionComponent {
     super.update(dt);
     _auraTime += dt;
 
+    final reaction = viewModel.activeReactionFor(playerId);
+    priority = reaction != null ? 50 : 10;
+
     final player = viewModel.playerById(playerId);
     if (player == null || player.isBankrupt) return;
 
@@ -89,6 +92,9 @@ class PlayerTokenComponent extends PositionComponent {
 
   @override
   void render(Canvas canvas) {
+    final reaction = viewModel.activeReactionFor(playerId);
+    priority = reaction != null ? 50 : 10;
+
     final player = viewModel.playerById(playerId);
     if (player == null || player.isBankrupt) return;
 
@@ -158,6 +164,77 @@ class PlayerTokenComponent extends PositionComponent {
       Offset(center.dx - tp.width / 2, center.dy - tp.height / 2),
     );
 
+    if (reaction != null) {
+      _drawReactionBubble(
+        canvas,
+        anchor: Offset(center.dx, center.dy - discRadius - 10),
+        label: reaction.kind.bubbleLabel,
+        accent: player.color,
+      );
+    }
+
     canvas.restore();
+  }
+
+  void _drawReactionBubble(
+    Canvas canvas, {
+    required Offset anchor,
+    required String label,
+    required Color accent,
+  }) {
+    final tp = TextPainter(
+      text: TextSpan(
+        text: label,
+        style: const TextStyle(
+          color: Color(0xFF0F172A),
+          fontSize: 13.5,
+          fontWeight: FontWeight.w800,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout(maxWidth: 165);
+
+    const padX = 10.0;
+    const padY = 6.0;
+    final bubbleW = tp.width + padX * 2;
+    final bubbleH = tp.height + padY * 2;
+    final bubbleRect = Rect.fromLTWH(
+      anchor.dx - bubbleW / 2,
+      anchor.dy - bubbleH - 6,
+      bubbleW,
+      bubbleH,
+    );
+    final rrect = RRect.fromRectAndRadius(bubbleRect, const Radius.circular(12));
+
+    // Shadow
+    canvas.drawRRect(
+      rrect.shift(const Offset(0, 3)),
+      Paint()..color = const Color(0x45000000),
+    );
+    // White bubble body
+    canvas.drawRRect(
+      rrect,
+      Paint()..color = const Color(0xFFF8FAFC),
+    );
+    // Colored border
+    canvas.drawRRect(
+      rrect,
+      Paint()
+        ..color = accent
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.0,
+    );
+    // Speech tail
+    final tail = Path()
+      ..moveTo(anchor.dx - 5, bubbleRect.bottom - 1)
+      ..lineTo(anchor.dx + 5, bubbleRect.bottom - 1)
+      ..lineTo(anchor.dx, anchor.dy)
+      ..close();
+    canvas.drawPath(tail, Paint()..color = const Color(0xFFF8FAFC));
+
+    tp.paint(
+      canvas,
+      Offset(bubbleRect.left + padX, bubbleRect.top + padY),
+    );
   }
 }

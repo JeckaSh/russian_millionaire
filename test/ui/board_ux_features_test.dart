@@ -15,7 +15,9 @@ import 'package:white_city_monopoly/data/services/settings_service.dart';
 import 'package:white_city_monopoly/data/services/themed_board_generator.dart';
 import 'package:white_city_monopoly/domain/models/event_card.dart';
 import 'package:white_city_monopoly/domain/models/game_board_map.dart';
+import 'package:white_city_monopoly/domain/models/multiplayer_models.dart';
 import 'package:white_city_monopoly/domain/models/player.dart';
+import 'package:white_city_monopoly/domain/models/player_reaction.dart';
 import 'package:white_city_monopoly/domain/models/trade_and_auction_models.dart';
 import 'package:white_city_monopoly/main.dart';
 import 'package:white_city_monopoly/ui/features/game/flame/bely_monopoly_game.dart';
@@ -376,6 +378,7 @@ void main() {
         BelyMonopolyApp(
           viewModel: vm,
           settingsService: settings,
+          enableAuthGate: false,
         ),
       );
       await tester.pump();
@@ -474,6 +477,7 @@ void main() {
         RussianMillionaireApp(
           viewModel: vm,
           multiplayerService: mp,
+          enableAuthGate: false,
         ),
       );
       await tester.pump();
@@ -613,6 +617,7 @@ void main() {
         RussianMillionaireApp(
           viewModel: nativeVm,
           pwaInstallService: PwaInstallService(isWebOverride: false),
+          enableAuthGate: false,
         ),
       );
       await tester.pump();
@@ -630,6 +635,7 @@ void main() {
           key: UniqueKey(),
           viewModel: webVm,
           pwaInstallService: PwaInstallService(isWebOverride: true),
+          enableAuthGate: false,
         ),
       );
       await tester.pump();
@@ -686,6 +692,7 @@ void main() {
           viewModel: vm,
           multiplayerService: mp,
           customBoardService: customService,
+          enableAuthGate: false,
         ),
       );
       await tester.pump();
@@ -989,6 +996,118 @@ void main() {
       expect(find.text('Акваполис'), findsOneWidget);
       expect(customService.boards.single.generatedByAi, isTrue);
       expect(customService.boards.single.customChanceCards.length, equals(1));
+    });
+
+    testWidgets(
+        '1.4 Quick reactions broadcast in multiplayer and render bubbles over player card and token',
+        (tester) async {
+      final hostVm = GameViewModel(
+        enableAnimations: false,
+        enableTurnOrderRollOff: false,
+      );
+      final guestVm = GameViewModel(
+        enableAnimations: false,
+        enableTurnOrderRollOff: false,
+      );
+      addTearDown(() {
+        hostVm.dispose();
+        guestVm.dispose();
+      });
+
+      final sentSnapshots = <Map<String, dynamic>>[];
+      await hostVm.startMultiplayerHostGame(
+        configs: const <PlayerConfig>[
+          PlayerConfig(
+            name: 'Ведущий',
+            isBot: false,
+            colorValue: 0xFFE53935,
+            token: TokenKind.car,
+          ),
+          PlayerConfig(
+            name: 'Гость',
+            isBot: false,
+            colorValue: 0xFF1E88E5,
+            token: TokenKind.boat,
+          ),
+        ],
+        roomCode: '123456',
+        localPlayerId: 'p_0',
+        onBroadcastSnapshot: (snap) => sentSnapshots.add(snap),
+      );
+
+      guestVm.configureMultiplayerClient(
+        roomCode: '123456',
+        localPlayerId: 'p_1',
+        initialSnapshot: hostVm.exportMultiplayerSnapshot(),
+        onSendRemoteAction: (_) {},
+      );
+
+      // Guest sends "⏳ Ходи скорее!" via RemotePlayerAction -> host broadcasts -> guest receives
+      await hostVm.handleAuthorizedRemoteAction(
+        'p_1',
+        RemotePlayerAction(
+          type: 'reaction',
+          amount: QuickReactionKind.hurryUp.index,
+        ),
+      );
+      expect(
+        hostVm.activeReactionFor('p_1')?.kind,
+        equals(QuickReactionKind.hurryUp),
+      );
+      guestVm.applyMultiplayerSnapshot(sentSnapshots.last);
+      expect(
+        guestVm.activeReactionFor('p_1')?.kind,
+        equals(QuickReactionKind.hurryUp),
+      );
+
+      // Render Flame token with active reaction bubble
+      final game = BelyMonopolyGame(
+        viewModel: hostVm,
+        settingsService: SettingsService(),
+        onInspectTile: (_) {},
+      );
+      game.onGameResize(Vector2(600, 600));
+      await game.onLoad();
+      game.onMount();
+      final recorder = PictureRecorder();
+      game.render(Canvas(recorder));
+      recorder.endRecording().dispose();
+
+      // Pump full app UI on phone and trigger reaction wheel
+      await tester.pumpWidget(
+        RussianMillionaireApp(
+          viewModel: hostVm,
+          enableAuthGate: false,
+        ),
+      );
+      await tester.pump();
+
+      await tester.tap(find.byIcon(Icons.emoji_emotions_outlined));
+      await tester.pump(const Duration(milliseconds: 50));
+
+      expect(find.text('👍'), findsOneWidget);
+      expect(find.text('🤝 Давай меняться!'), findsOneWidget);
+      expect(find.text('🔨 Не перебивай!'), findsOneWidget);
+      expect(find.text('😅'), findsOneWidget);
+      expect(find.text('🎉'), findsOneWidget);
+      expect(find.text('😢'), findsOneWidget);
+      expect(find.text('😠'), findsOneWidget);
+      expect(find.text('⏳ Ходи скорее!'), findsAtLeastNWidgets(1));
+
+      await tester.tap(find.text('🔨 Не перебивай!'));
+      await tester.pump();
+
+      expect(
+        hostVm.activeReactionFor('p_0')?.kind,
+        equals(QuickReactionKind.dontOutbid),
+      );
+      expect(find.text('🔨 Не перебивай!'), findsOneWidget);
+
+      // Advance past 3.8s reaction lifetime so no pending timers remain
+      await tester.pump(const Duration(seconds: 4));
+      expect(hostVm.activeReactionFor('p_0'), isNull);
+      hostVm.pauseTimersOnScreenDispose();
+      guestVm.pauseTimersOnScreenDispose();
     });
   });
 }

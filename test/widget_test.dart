@@ -596,6 +596,7 @@ void main() {
       BelyMonopolyApp(
         viewModel: vm,
         multiplayerService: mp,
+        enableAuthGate: false,
       ),
     );
     await tester.pump();
@@ -725,7 +726,7 @@ void main() {
     final vm = GameViewModel(enableAnimations: false);
     addTearDown(vm.dispose);
 
-    await tester.pumpWidget(BelyMonopolyApp(viewModel: vm));
+    await tester.pumpWidget(BelyMonopolyApp(viewModel: vm, enableAuthGate: false));
     await tester.pump();
 
     // Open Single-Player setup from Main Menu (Category -> Board -> Players)
@@ -854,7 +855,7 @@ void main() {
     expect(vm.buyCurrentProperty(), isTrue);
     vm.endTurn();
 
-    await tester.pumpWidget(BelyMonopolyApp(viewModel: vm));
+    await tester.pumpWidget(BelyMonopolyApp(viewModel: vm, enableAuthGate: false));
     await tester.pump();
 
     // Open Trade Builder Sheet during Алексей's turn
@@ -971,7 +972,7 @@ void main() {
       isTrue,
     );
 
-    await tester.pumpWidget(BelyMonopolyApp(viewModel: vm));
+    await tester.pumpWidget(BelyMonopolyApp(viewModel: vm, enableAuthGate: false));
     await tester.pump();
 
     // IncomingTradeOverlayCard shows "Встречное предложение" button!

@@ -127,6 +127,7 @@ void main() {
           BelyMonopolyApp(
             viewModel: guestVm,
             multiplayerService: guestMp,
+            enableAuthGate: false,
             initialUri: Uri.parse(
               'https://jeckash.github.io/white_city_monopoly/?room=482910',
             ),
