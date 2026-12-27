@@ -3,6 +3,7 @@ import 'dart:math';
 
 import 'package:flutter/widgets.dart';
 
+import '../../domain/constants/bot_names.dart';
 import '../../domain/models/custom_board_map.dart';
 import '../../domain/models/game_board_map.dart';
 import '../../domain/models/game_rules_config.dart';
@@ -46,15 +47,6 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
     0xFFFB8C00,
     0xFF8E24AA,
     0xFF00ACC1,
-  ];
-
-  static const List<String> _botNames = <String>[
-    'Девелопер Бельский',
-    'Логист с Обши',
-    'Фермер Тверской',
-    'Инвестор Центра',
-    'Ритейлер Советской',
-    'Технопарк Нача',
   ];
 
   final RoomTransportFactory _transportFactory;
@@ -611,10 +603,10 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
 
   bool addBot() {
     if (!canAddBot) return false;
-    final usedNames = _slots.map((s) => s.name).toSet();
-    final botName = _botNames.firstWhere(
-      (n) => !usedNames.contains(n),
-      orElse: () => 'ИИ-игрок ${_slots.length}',
+    final botName = pickRandomBotName(
+      usedNames: _slots.map((s) => s.name),
+      random: _random,
+      fallback: 'ИИ-игрок ${_slots.length}',
     );
     final token = _pickAvailableToken();
     final color = _pickAvailableColor();

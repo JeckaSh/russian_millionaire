@@ -501,6 +501,12 @@ class GameViewModel extends ChangeNotifier {
     _safeNotify();
   }
 
+  void setCameraFollow(bool enabled) {
+    if (_cameraFollowActive == enabled) return;
+    _cameraFollowActive = enabled;
+    _safeNotify();
+  }
+
   void toggleInvestorHeatmap() {
     _investorHeatmapActive = !_investorHeatmapActive;
     _safeNotify();

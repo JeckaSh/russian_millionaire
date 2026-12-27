@@ -7,6 +7,12 @@ abstract class WebPlatformBridge {
 
   void removeSessionStorage(String key);
 
+  Future<String?> readPersistentValue(String key);
+
+  Future<void> writePersistentValue(String key, String value);
+
+  Future<void> removePersistentValue(String key);
+
   bool get canNativeShare;
 
   Future<bool> shareInviteLink({
@@ -30,6 +36,15 @@ class _StubWebPlatformBridge implements WebPlatformBridge {
 
   @override
   void removeSessionStorage(String key) {}
+
+  @override
+  Future<String?> readPersistentValue(String key) async => null;
+
+  @override
+  Future<void> writePersistentValue(String key, String value) async {}
+
+  @override
+  Future<void> removePersistentValue(String key) async {}
 
   @override
   bool get canNativeShare => false;

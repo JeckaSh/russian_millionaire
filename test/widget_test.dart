@@ -918,7 +918,10 @@ void main() {
     expect(find.text('ВЫ ПОЛУЧИТЕ от Алексей:'), findsOneWidget);
     expect(find.text('ВЫ ОТДАДИТЕ игроку Алексей:'), findsOneWidget);
 
-    await tester.tap(find.text('Подписать'));
+    final signBtn = find.text('Подписать');
+    await tester.ensureVisible(signBtn);
+    await tester.pump();
+    await tester.tap(signBtn);
     await tester.pump();
 
     expect(vm.propertyStateOf(3).ownerId, equals('p_0'));
@@ -1026,7 +1029,10 @@ void main() {
     final mariaCashBeforeSign = vm.players[1].cash;
 
     // Алексей signs the counter-offer -> Мария receives mortgaged tile 6 -> 10% overlay appears!
-    await tester.tap(find.text('Подписать'));
+    final signBtn = find.text('Подписать');
+    await tester.ensureVisible(signBtn);
+    await tester.pump();
+    await tester.tap(signBtn);
     await tester.pump();
 
     expect(vm.phase, equals(TurnPhase.resolvingMortgageTransfer));

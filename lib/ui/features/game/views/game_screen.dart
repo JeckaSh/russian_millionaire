@@ -9,7 +9,6 @@ import '../../../../data/services/pwa_install_service.dart';
 import '../../../../data/services/room_invite_helper.dart';
 import '../../../../data/services/settings_service.dart';
 import '../../../../data/services/sound_feedback_service.dart';
-import '../../../../domain/models/chronicle_entry.dart';
 import '../../../../domain/models/event_card.dart';
 import '../../../../domain/models/multiplayer_models.dart';
 import '../../../../domain/models/player.dart';
@@ -595,11 +594,22 @@ class _GameScreenState extends State<GameScreen> {
       children: <Widget>[
         _buildMobileTopBar(context),
         _buildPlayersHorizontalStrip(context),
-        if (widget.viewModel.chronicle.isNotEmpty)
-          _buildMobileLiveChronicleStrip(
-            context,
-            widget.viewModel.chronicle.first,
+        Padding(
+          padding: const EdgeInsets.fromLTRB(10, 0, 10, 4),
+          child: Row(
+            children: <Widget>[
+              Expanded(
+                child: _buildMobileInlineTicker(
+                  context,
+                  heatmap: widget.viewModel.investorHeatmapActive,
+                  following: widget.viewModel.cameraFollowActive,
+                ),
+              ),
+              const SizedBox(width: 8),
+              _buildCameraControlsBar(inlineMode: true),
+            ],
           ),
+        ),
         Expanded(
           child: Stack(
             children: <Widget>[
@@ -607,9 +617,17 @@ class _GameScreenState extends State<GameScreen> {
                 child: GameWidget<BelyMonopolyGame>(game: _flameGame),
               ),
               Positioned(
+                top: 6,
+                left: 10,
                 right: 10,
-                top: 10,
-                child: _buildCameraFloatingControls(),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: <Widget>[
+                    ..._buildCameraFloatingPopovers(),
+                    _buildBeginnerHintBanner(),
+                  ],
+                ),
               ),
               if (widget.viewModel.activeEventCard != null)
                 Positioned.fill(
@@ -645,12 +663,6 @@ class _GameScreenState extends State<GameScreen> {
                 ),
               if (widget.viewModel.phase == TurnPhase.gameOver)
                 Positioned.fill(child: _buildVictoryOverlay(context)),
-              Positioned(
-                left: 10,
-                right: 10,
-                top: 56,
-                child: _buildBeginnerHintBanner(),
-              ),
               Positioned.fill(
                 child: ConsoleBannerOverlay(
                   banner: widget.viewModel.latestBanner,
@@ -791,13 +803,13 @@ class _GameScreenState extends State<GameScreen> {
           Expanded(
             child: Text(
               widget.viewModel.isMultiplayer
-                  ? 'БЕЛЫЙ • #${widget.viewModel.roomCode} • Кр. ${widget.viewModel.turnNumber}'
-                  : 'БЕЛЫЙ • Круг ${widget.viewModel.turnNumber}',
+                  ? '${widget.viewModel.activeBoardTitle.toUpperCase()} • #${widget.viewModel.roomCode} • Кр. ${widget.viewModel.turnNumber}'
+                  : '${widget.viewModel.activeBoardTitle.toUpperCase()} • Круг ${widget.viewModel.turnNumber}',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(
                 fontWeight: FontWeight.w900,
-                fontSize: 14,
+                fontSize: 13.5,
                 letterSpacing: 0.4,
               ),
             ),
@@ -931,123 +943,81 @@ class _GameScreenState extends State<GameScreen> {
     );
   }
 
-  Widget _buildMobileLiveChronicleStrip(
-    BuildContext context,
-    ChronicleEntry latest,
-  ) {
-    final accent = latest.category.accentColor;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(10, 2, 10, 4),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(13),
-        onTap: () => showChronicleSheet(
-          context,
-          viewModel: widget.viewModel,
+  Widget _buildMobileInlineTicker(
+    BuildContext context, {
+    required bool heatmap,
+    required bool following,
+  }) {
+    final latest = widget.viewModel.chronicle.isNotEmpty
+        ? widget.viewModel.chronicle.first
+        : null;
+    if (latest == null) {
+      return Text(
+        heatmap
+            ? 'Тепловая карта'
+            : (following ? 'Автофокус на фишке' : 'Обзор поля'),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(
+          fontSize: 11.5,
+          fontWeight: FontWeight.w700,
+          color: AppTheme.mutedText,
         ),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-          decoration: BoxDecoration(
-            color: AppTheme.surfaceCard,
-            borderRadius: BorderRadius.circular(13),
-            border: Border.all(color: accent.withValues(alpha: 0.42)),
-          ),
-          child: Row(
-            children: <Widget>[
-              Icon(latest.category.icon, color: accent, size: 16),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Row(
-                      children: <Widget>[
-                        if (latest.actorName != null) ...<Widget>[
-                          CircleAvatar(
-                            radius: 4,
-                            backgroundColor:
-                                latest.actorColor ?? AppTheme.gold,
-                          ),
-                          const SizedBox(width: 5),
-                          Flexible(
-                            child: Text(
-                              latest.actorName!,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w800,
-                                color: AppTheme.goldLight,
-                              ),
-                            ),
-                          ),
-                          const Text(
-                            ' • ',
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: Colors.white38,
-                            ),
-                          ),
-                        ],
-                        Expanded(
-                          flex: 2,
-                          child: Text(
-                            latest.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 11.8,
-                              fontWeight: FontWeight.w800,
-                              color: AppTheme.ivory,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    Text(
-                      latest.details,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 11,
-                        color: AppTheme.mutedText,
-                      ),
-                    ),
-                  ],
+      );
+    }
+
+    final accent = latest.category.accentColor;
+    return InkWell(
+      borderRadius: BorderRadius.circular(11),
+      onTap: () => showChronicleSheet(
+        context,
+        viewModel: widget.viewModel,
+      ),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        decoration: BoxDecoration(
+          color: AppTheme.surfaceCard,
+          borderRadius: BorderRadius.circular(11),
+          border: Border.all(color: accent.withValues(alpha: 0.35)),
+        ),
+        child: Row(
+          children: <Widget>[
+            Icon(latest.category.icon, color: accent, size: 14),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                latest.actorName != null
+                    ? '${latest.actorName}: ${latest.title}'
+                    : latest.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 11.2,
+                  fontWeight: FontWeight.w700,
+                  color: AppTheme.ivory,
                 ),
               ),
-              if (latest.amountBadge != null) ...<Widget>[
-                const SizedBox(width: 6),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 2,
-                  ),
-                  decoration: BoxDecoration(
-                    color: latest.isPositiveAmount == true
-                        ? const Color(0x2E10B981)
-                        : const Color(0x2EEF4444),
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: Text(
-                    latest.amountBadge!,
-                    style: TextStyle(
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w900,
-                      color: latest.isPositiveAmount == true
-                          ? AppTheme.emeraldLight
-                          : AppTheme.dangerLight,
-                    ),
-                  ),
-                ),
-              ],
+            ),
+            if (latest.amountBadge != null) ...<Widget>[
               const SizedBox(width: 4),
-              const Icon(
-                Icons.chevron_right_rounded,
-                size: 16,
-                color: AppTheme.mutedText,
+              Text(
+                latest.amountBadge!,
+                style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w900,
+                  color: latest.isPositiveAmount == true
+                      ? AppTheme.emeraldLight
+                      : AppTheme.dangerLight,
+                ),
               ),
             ],
-          ),
+            const SizedBox(width: 2),
+            const Icon(
+              Icons.chevron_right_rounded,
+              size: 14,
+              color: AppTheme.mutedText,
+            ),
+          ],
         ),
       ),
     );
@@ -1060,10 +1030,10 @@ class _GameScreenState extends State<GameScreen> {
         : null;
 
     return SizedBox(
-      height: 70,
+      height: 62,
       child: ListView.separated(
         clipBehavior: Clip.none,
-        padding: const EdgeInsets.fromLTRB(10, 12, 10, 5),
+        padding: const EdgeInsets.fromLTRB(10, 5, 10, 4),
         scrollDirection: Axis.horizontal,
         itemCount: widget.viewModel.players.length,
         separatorBuilder: (_, _) => const SizedBox(width: 8),
@@ -1088,7 +1058,7 @@ class _GameScreenState extends State<GameScreen> {
                 child: AnimatedContainer(
                   duration: const Duration(milliseconds: 200),
                   padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
                   decoration: BoxDecoration(
                     gradient: isActive
                         ? LinearGradient(
@@ -1487,141 +1457,157 @@ class _GameScreenState extends State<GameScreen> {
   }
 
   Widget _buildCameraFloatingControls() {
-    final following = widget.viewModel.cameraFollowActive;
-    final heatmap = widget.viewModel.investorHeatmapActive;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.end,
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
+        _buildCameraControlsBar(),
+        ..._buildCameraFloatingPopovers(topSpacing: 6),
+      ],
+    );
+  }
+
+  Widget _buildCameraControlsBar({bool inlineMode = false}) {
+    final following = widget.viewModel.cameraFollowActive;
+    final heatmap = widget.viewModel.investorHeatmapActive;
+    return Container(
+      decoration: BoxDecoration(
+        color: AppTheme.surfaceCard.withValues(alpha: 0.92),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: heatmap
+              ? AppTheme.amberLight.withValues(alpha: 0.65)
+              : AppTheme.subtleBorder,
+        ),
+        boxShadow: inlineMode
+            ? null
+            : const <BoxShadow>[
+                BoxShadow(
+                  color: Colors.black38,
+                  blurRadius: 10,
+                  offset: Offset(0, 4),
+                ),
+              ],
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          if (!widget.viewModel.isSpectator) ...<Widget>[
+            IconButton(
+              tooltip: 'Быстрые реакции',
+              visualDensity: VisualDensity.compact,
+              icon: Icon(
+                _reactionWheelOpen
+                    ? Icons.close_rounded
+                    : Icons.emoji_emotions_outlined,
+                color: _reactionWheelOpen ? AppTheme.goldLight : AppTheme.ivory,
+                size: 19,
+              ),
+              onPressed: () =>
+                  setState(() => _reactionWheelOpen = !_reactionWheelOpen),
+            ),
+            Container(width: 1, height: 18, color: Colors.white12),
+          ],
+          IconButton(
+            tooltip: heatmap
+                ? 'Скрыть тепловую карту инвестора'
+                : 'Тепловая карта инвестора',
+            visualDensity: VisualDensity.compact,
+            icon: Icon(
+              heatmap ? Icons.layers_rounded : Icons.layers_outlined,
+              color: heatmap ? AppTheme.amberLight : AppTheme.ivory,
+              size: 19,
+            ),
+            onPressed: widget.viewModel.toggleInvestorHeatmap,
+          ),
+          Container(width: 1, height: 18, color: Colors.white12),
+          IconButton(
+            tooltip: following ? 'Отключить автофокус' : 'Следить за фишкой',
+            visualDensity: VisualDensity.compact,
+            icon: Icon(
+              following
+                  ? Icons.my_location_rounded
+                  : Icons.location_searching_rounded,
+              color: following ? AppTheme.goldLight : AppTheme.ivory,
+              size: 19,
+            ),
+            onPressed: widget.viewModel.toggleCameraFollow,
+          ),
+          Container(width: 1, height: 18, color: Colors.white12),
+          IconButton(
+            tooltip: 'Показать всё поле',
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.zoom_out_map_rounded, size: 19),
+            onPressed: () {
+              if (widget.viewModel.cameraFollowActive) {
+                widget.viewModel.toggleCameraFollow();
+              }
+              _flameGame.resetCameraOverview();
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  List<Widget> _buildCameraFloatingPopovers({double topSpacing = 0}) {
+    final heatmap = widget.viewModel.investorHeatmapActive;
+    final items = <Widget>[];
+    if (_reactionWheelOpen && !widget.viewModel.isSpectator) {
+      if (topSpacing > 0 || items.isNotEmpty) {
+        items.add(SizedBox(height: topSpacing > 0 ? topSpacing : 6));
+      }
+      items.add(
+        _ReactionWheelPanel(
+          onSelect: (kind) {
+            setState(() => _reactionWheelOpen = false);
+            widget.viewModel.sendQuickReaction(kind);
+          },
+        ),
+      );
+    }
+    if (heatmap) {
+      items.add(SizedBox(height: items.isNotEmpty ? 6 : topSpacing));
+      items.add(
         Container(
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
           decoration: BoxDecoration(
             color: AppTheme.surfaceCard.withValues(alpha: 0.92),
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(11),
             border: Border.all(
-              color: heatmap
-                  ? AppTheme.amberLight.withValues(alpha: 0.65)
-                  : AppTheme.subtleBorder,
+              color: AppTheme.amberLight.withValues(alpha: 0.45),
             ),
             boxShadow: const <BoxShadow>[
               BoxShadow(
                 color: Colors.black38,
-                blurRadius: 10,
-                offset: Offset(0, 4),
+                blurRadius: 8,
+                offset: Offset(0, 3),
               ),
             ],
           ),
-          child: Row(
+          child: const Row(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              if (!widget.viewModel.isSpectator) ...<Widget>[
-                IconButton(
-                  tooltip: 'Быстрые реакции',
-                  visualDensity: VisualDensity.compact,
-                  icon: Icon(
-                    _reactionWheelOpen
-                        ? Icons.close_rounded
-                        : Icons.emoji_emotions_outlined,
-                    color: _reactionWheelOpen
-                        ? AppTheme.goldLight
-                        : AppTheme.ivory,
-                    size: 19,
-                  ),
-                  onPressed: () =>
-                      setState(() => _reactionWheelOpen = !_reactionWheelOpen),
-                ),
-                Container(width: 1, height: 18, color: Colors.white12),
-              ],
-              IconButton(
-                tooltip: heatmap
-                    ? 'Скрыть тепловую карту инвестора'
-                    : 'Тепловая карта инвестора',
-                visualDensity: VisualDensity.compact,
-                icon: Icon(
-                  heatmap ? Icons.layers_rounded : Icons.layers_outlined,
-                  color: heatmap ? AppTheme.amberLight : AppTheme.ivory,
-                  size: 19,
-                ),
-                onPressed: widget.viewModel.toggleInvestorHeatmap,
+              _HeatmapLegendDot(
+                color: Color(0xFFEF4444),
+                label: 'Опасно',
               ),
-              Container(width: 1, height: 18, color: Colors.white12),
-              IconButton(
-                tooltip:
-                    following ? 'Отключить автофокус' : 'Следить за фишкой',
-                visualDensity: VisualDensity.compact,
-                icon: Icon(
-                  following
-                      ? Icons.my_location_rounded
-                      : Icons.location_searching_rounded,
-                  color: following ? AppTheme.goldLight : AppTheme.ivory,
-                  size: 19,
-                ),
-                onPressed: widget.viewModel.toggleCameraFollow,
+              SizedBox(width: 8),
+              _HeatmapLegendDot(
+                color: Color(0xFFF59E0B),
+                label: 'До монополии',
               ),
-              Container(width: 1, height: 18, color: Colors.white12),
-              IconButton(
-                tooltip: 'Показать всё поле',
-                visualDensity: VisualDensity.compact,
-                icon: const Icon(Icons.zoom_out_map_rounded, size: 19),
-                onPressed: () {
-                  if (widget.viewModel.cameraFollowActive) {
-                    widget.viewModel.toggleCameraFollow();
-                  }
-                  _flameGame.resetCameraOverview();
-                },
+              SizedBox(width: 8),
+              _HeatmapLegendDot(
+                color: Color(0xFF10B981),
+                label: 'Ваш доход',
               ),
             ],
           ),
         ),
-        if (_reactionWheelOpen && !widget.viewModel.isSpectator) ...<Widget>[
-          const SizedBox(height: 6),
-          _ReactionWheelPanel(
-            onSelect: (kind) {
-              setState(() => _reactionWheelOpen = false);
-              widget.viewModel.sendQuickReaction(kind);
-            },
-          ),
-        ],
-        if (heatmap) ...<Widget>[
-          const SizedBox(height: 6),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-            decoration: BoxDecoration(
-              color: AppTheme.surfaceCard.withValues(alpha: 0.92),
-              borderRadius: BorderRadius.circular(11),
-              border: Border.all(
-                color: AppTheme.amberLight.withValues(alpha: 0.45),
-              ),
-              boxShadow: const <BoxShadow>[
-                BoxShadow(
-                  color: Colors.black38,
-                  blurRadius: 8,
-                  offset: Offset(0, 3),
-                ),
-              ],
-            ),
-            child: const Row(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                _HeatmapLegendDot(
-                  color: Color(0xFFEF4444),
-                  label: 'Опасно',
-                ),
-                SizedBox(width: 8),
-                _HeatmapLegendDot(
-                  color: Color(0xFFF59E0B),
-                  label: 'До монополии',
-                ),
-                SizedBox(width: 8),
-                _HeatmapLegendDot(
-                  color: Color(0xFF10B981),
-                  label: 'Ваш доход',
-                ),
-              ],
-            ),
-          ),
-        ],
-      ],
-    );
+      );
+    }
+    return items;
   }
 
   Widget _buildMobileBottomDock(BuildContext context) {
@@ -1642,7 +1628,7 @@ class _GameScreenState extends State<GameScreen> {
     }
 
     return Container(
-      padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+      padding: const EdgeInsets.fromLTRB(10, 6, 10, 8),
       decoration: const BoxDecoration(
         color: AppTheme.surfaceCard,
         border: Border(top: BorderSide(color: AppTheme.subtleBorder)),
@@ -1651,113 +1637,88 @@ class _GameScreenState extends State<GameScreen> {
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
           InkWell(
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(12),
             onTap: () => showTileDetailsSheet(
               context,
               viewModel: widget.viewModel,
               tileIndex: selectedIdx,
             ),
             child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
               decoration: BoxDecoration(
                 color: AppTheme.surfaceElevated,
-                borderRadius: BorderRadius.circular(14),
+                borderRadius: BorderRadius.circular(12),
                 border: Border.all(color: Colors.white10),
               ),
               child: Row(
                 children: <Widget>[
                   Container(
-                    width: 10,
-                    height: 30,
+                    width: 8,
+                    height: 22,
                     decoration: BoxDecoration(
                       color: tile.group?.color ?? AppTheme.gold,
                       borderRadius: BorderRadius.circular(4),
                     ),
                   ),
-                  const SizedBox(width: 10),
+                  const SizedBox(width: 8),
                   Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                    child: Row(
                       children: <Widget>[
-                        Row(
-                          children: <Widget>[
-                            Flexible(
-                              child: Text(
-                                tile.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w800,
-                                  fontSize: 13.2,
-                                ),
-                              ),
+                        Flexible(
+                          child: Text(
+                            tile.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 12.8,
                             ),
-                            if (levelBadge.isNotEmpty) ...<Widget>[
-                              const SizedBox(width: 6),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 5.5,
-                                  vertical: 1,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: AppTheme.gold.withValues(alpha: 0.2),
-                                  borderRadius: BorderRadius.circular(6),
-                                ),
-                                child: Text(
-                                  levelBadge,
-                                  style: const TextStyle(
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.w900,
-                                    color: AppTheme.goldLight,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                        Text(
-                          tile.isPurchasable
-                              ? (owner == null
-                                  ? 'Свободно • Госцена ${tile.price} млн'
-                                  : 'Владелец: ${owner.name} • Аренда ${widget.viewModel.calculateRent(selectedIdx)} млн')
-                              : 'Нажмите, чтобы открыть описание клетки',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: AppTheme.mutedText,
-                            fontSize: 11.3,
                           ),
                         ),
+                        if (levelBadge.isNotEmpty) ...<Widget>[
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 5,
+                              vertical: 1,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppTheme.gold.withValues(alpha: 0.2),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              levelBadge,
+                              style: const TextStyle(
+                                fontSize: 9.5,
+                                fontWeight: FontWeight.w900,
+                                color: AppTheme.goldLight,
+                              ),
+                            ),
+                          ),
+                        ],
+                        if (tile.isPurchasable) ...<Widget>[
+                          const SizedBox(width: 6),
+                          Text(
+                            owner == null
+                                ? '• ${tile.price} млн'
+                                : '• ${owner.name} (${widget.viewModel.calculateRent(selectedIdx)} млн)',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: AppTheme.mutedText,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
                       ],
                     ),
                   ),
                   const SizedBox(width: 6),
-                  Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.06),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: const Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        Icon(
-                          Icons.info_outline_rounded,
-                          color: AppTheme.goldLight,
-                          size: 15,
-                        ),
-                        SizedBox(width: 4),
-                        Text(
-                          'Инфо',
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w800,
-                            color: AppTheme.goldLight,
-                          ),
-                        ),
-                      ],
-                    ),
+                  const Icon(
+                    Icons.info_outline_rounded,
+                    color: AppTheme.goldLight,
+                    size: 16,
                   ),
                 ],
               ),

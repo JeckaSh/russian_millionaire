@@ -165,6 +165,125 @@
         notify();
       });
 
+      window.rmPersistentStore = (function () {
+        const DB_NAME = 'rm_persistent_db';
+        const STORE_NAME = 'kv';
+        const LS_PREFIX = 'rm_backup_';
+        let dbPromise = null;
+
+        function requestPersistence() {
+          try {
+            if (navigator.storage && typeof navigator.storage.persist === 'function') {
+              navigator.storage.persist().catch(function () {});
+            }
+          } catch (_) {}
+        }
+
+        function openDb() {
+          if (dbPromise) return dbPromise;
+          dbPromise = new Promise(function (resolve) {
+            if (!('indexedDB' in window)) {
+              resolve(null);
+              return;
+            }
+            try {
+              const req = window.indexedDB.open(DB_NAME, 1);
+              req.onupgradeneeded = function () {
+                const db = req.result;
+                if (!db.objectStoreNames.contains(STORE_NAME)) {
+                  db.createObjectStore(STORE_NAME);
+                }
+              };
+              req.onsuccess = function () {
+                resolve(req.result);
+              };
+              req.onerror = function () {
+                resolve(null);
+              };
+            } catch (_) {
+              resolve(null);
+            }
+          });
+          return dbPromise;
+        }
+
+        requestPersistence();
+
+        return {
+          getItem: async function (key) {
+            try {
+              const db = await openDb();
+              if (db) {
+                const val = await new Promise(function (resolve) {
+                  try {
+                    const tx = db.transaction(STORE_NAME, 'readonly');
+                    const store = tx.objectStore(STORE_NAME);
+                    const req = store.get(key);
+                    req.onsuccess = function () {
+                      resolve(typeof req.result === 'string' ? req.result : null);
+                    };
+                    req.onerror = function () {
+                      resolve(null);
+                    };
+                  } catch (_) {
+                    resolve(null);
+                  }
+                });
+                if (val !== null) return val;
+              }
+            } catch (_) {}
+            try {
+              return window.localStorage.getItem(LS_PREFIX + key);
+            } catch (_) {
+              return null;
+            }
+          },
+          setItem: async function (key, value) {
+            requestPersistence();
+            try {
+              window.localStorage.setItem(LS_PREFIX + key, value);
+            } catch (_) {}
+            try {
+              const db = await openDb();
+              if (db) {
+                await new Promise(function (resolve) {
+                  try {
+                    const tx = db.transaction(STORE_NAME, 'readwrite');
+                    const store = tx.objectStore(STORE_NAME);
+                    store.put(value, key);
+                    tx.oncomplete = function () { resolve(); };
+                    tx.onerror = function () { resolve(); };
+                  } catch (_) {
+                    resolve();
+                  }
+                });
+              }
+            } catch (_) {}
+          },
+          removeItem: async function (key) {
+            try {
+              window.localStorage.removeItem(LS_PREFIX + key);
+            } catch (_) {}
+            try {
+              const db = await openDb();
+              if (db) {
+                await new Promise(function (resolve) {
+                  try {
+                    const tx = db.transaction(STORE_NAME, 'readwrite');
+                    const store = tx.objectStore(STORE_NAME);
+                    store.delete(key);
+                    tx.oncomplete = function () { resolve(); };
+                    tx.onerror = function () { resolve(); };
+                  } catch (_) {
+                    resolve();
+                  }
+                });
+              }
+            } catch (_) {}
+          }
+        };
+      })();
+
       window.pwaInstallBridge = {
         isInstalled: function () {
           return isStandalone();

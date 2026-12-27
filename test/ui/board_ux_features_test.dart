@@ -1286,5 +1286,20 @@ void main() {
       expect(find.textContaining('Совет: соберите весь цветной квартал'),
           findsNothing);
     });
+
+    test('Camera follow disables automatically on manual setCameraFollow(false)',
+        () async {
+      final vm = GameViewModel(
+        enableAnimations: false,
+        enableTurnOrderRollOff: false,
+      );
+      addTearDown(vm.dispose);
+
+      expect(vm.cameraFollowActive, isFalse);
+      vm.toggleCameraFollow();
+      expect(vm.cameraFollowActive, isTrue);
+      vm.setCameraFollow(false);
+      expect(vm.cameraFollowActive, isFalse);
+    });
   });
 }

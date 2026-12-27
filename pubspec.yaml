@@ -1,7 +1,7 @@
 name: white_city_monopoly
 description: "Русский Миллионер — современная настольная экономическая стратегия по городам России (Flutter + Flame PWA + онлайн-мультиплеер)."
 publish_to: 'none'
-version: 0.0.17+17
+version: 0.0.18+18
 
 environment:
   sdk: ^3.13.1

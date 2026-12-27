@@ -301,10 +301,16 @@ class BelyMonopolyGame extends FlameGame
 
   @override
   void onScaleUpdate(ScaleUpdateInfo info) {
-    if (viewModel.cameraFollowActive) return;
-
     final scaleAvg = (info.scale.global.x + info.scale.global.y) / 2;
-    if ((scaleAvg - 1.0).abs() > 0.01) {
+    final hasZoom = (scaleAvg - 1.0).abs() > 0.015;
+    final hasPan = info.delta.global.length > 1.2;
+
+    if (viewModel.cameraFollowActive) {
+      if (!hasZoom && !hasPan) return;
+      viewModel.setCameraFollow(false);
+    }
+
+    if (hasZoom) {
       _userZoomMultiplier = (_scaleStartMultiplier * scaleAvg).clamp(1.0, 2.75);
     }
 
@@ -315,7 +321,9 @@ class BelyMonopolyGame extends FlameGame
 
   @override
   void onScroll(PointerScrollInfo info) {
-    if (viewModel.cameraFollowActive) return;
+    if (viewModel.cameraFollowActive) {
+      viewModel.setCameraFollow(false);
+    }
     _cancelCinematicFocus();
     final factor = info.scrollDelta.global.y < 0 ? 1.12 : 0.9;
     _userZoomMultiplier = (_userZoomMultiplier * factor).clamp(1.0, 2.75);

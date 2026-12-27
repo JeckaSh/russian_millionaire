@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../domain/models/user_account.dart';
+import 'web_platform_bridge.dart';
 
 class AuthResult {
   const AuthResult._({
@@ -28,6 +29,9 @@ class AuthResult {
 /// `users` table (email login, salted password hash, nickname, timestamps)
 /// and the active session user ID.
 class LocalAuthDatabase extends ChangeNotifier {
+  LocalAuthDatabase({WebPlatformBridge? platformBridge})
+      : _platformBridge = platformBridge ?? webPlatformBridge;
+
   static const String _usersTableKey = 'rm_local_db_users_v1';
   static const String _sessionKey = 'rm_local_db_session_v1';
 
@@ -35,6 +39,7 @@ class LocalAuthDatabase extends ChangeNotifier {
     r'^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$',
   );
 
+  final WebPlatformBridge _platformBridge;
   final List<UserAccount> _users = <UserAccount>[];
   String? _currentUserId;
   bool _initialized = false;
@@ -57,35 +62,71 @@ class LocalAuthDatabase extends ChangeNotifier {
     return _emailRegex.hasMatch(raw.trim());
   }
 
-  Future<void> initialize() async {
-    final prefs = await SharedPreferences.getInstance();
-    final rawUsers = prefs.getString(_usersTableKey);
-    _users.clear();
-    if (rawUsers != null && rawUsers.isNotEmpty) {
-      try {
-        final decoded = jsonDecode(rawUsers);
-        if (decoded is List) {
-          for (final item in decoded) {
-            if (item is Map<String, dynamic>) {
-              final account = UserAccount.fromJson(item);
-              if (account.id.isNotEmpty && account.email.isNotEmpty) {
-                _users.add(account);
-              }
+  List<UserAccount> _decodeUsers(String? rawUsers) {
+    if (rawUsers == null || rawUsers.isEmpty) return const <UserAccount>[];
+    final result = <UserAccount>[];
+    try {
+      final decoded = jsonDecode(rawUsers);
+      if (decoded is List) {
+        for (final item in decoded) {
+          if (item is Map<String, dynamic>) {
+            final account = UserAccount.fromJson(item);
+            if (account.id.isNotEmpty && account.email.isNotEmpty) {
+              result.add(account);
             }
           }
         }
-      } catch (_) {
-        // Ignore corrupted DB payload and start clean.
+      }
+    } catch (_) {
+      // Ignore corrupted DB payload and fall back to backup.
+    }
+    return result;
+  }
+
+  Future<void> initialize() async {
+    final prefs = await SharedPreferences.getInstance();
+    final prefsUsers = _decodeUsers(prefs.getString(_usersTableKey));
+    final backupUsers = _decodeUsers(
+      await _platformBridge.readPersistentValue(_usersTableKey),
+    );
+
+    final mergedById = <String, UserAccount>{};
+    for (final user in backupUsers) {
+      mergedById[user.id] = user;
+    }
+    for (final user in prefsUsers) {
+      final existing = mergedById[user.id];
+      if (existing == null || user.lastLoginAtMs >= existing.lastLoginAtMs) {
+        mergedById[user.id] = user;
       }
     }
 
-    final savedSessionId = prefs.getString(_sessionKey);
-    if (savedSessionId != null &&
-        _users.any((u) => u.id == savedSessionId)) {
-      _currentUserId = savedSessionId;
-    } else {
-      _currentUserId = null;
+    _users
+      ..clear()
+      ..addAll(mergedById.values);
+
+    final prefsSessionId = prefs.getString(_sessionKey);
+    final backupSessionId =
+        await _platformBridge.readPersistentValue(_sessionKey);
+    final candidateSession = (prefsSessionId != null &&
+            _users.any((u) => u.id == prefsSessionId))
+        ? prefsSessionId
+        : ((backupSessionId != null &&
+                _users.any((u) => u.id == backupSessionId))
+            ? backupSessionId
+            : null);
+    _currentUserId = candidateSession;
+
+    // Heal either storage layer if one was wiped or needs migration.
+    final needsSync = _users.isNotEmpty &&
+        (prefsUsers.length != _users.length ||
+            backupUsers.length != _users.length ||
+            prefsSessionId != _currentUserId ||
+            backupSessionId != _currentUserId);
+    if (needsSync) {
+      await _persistDatabase(saveSession: _currentUserId != null);
     }
+
     _initialized = true;
     notifyListeners();
   }
@@ -171,6 +212,7 @@ class LocalAuthDatabase extends ChangeNotifier {
     _currentUserId = null;
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_sessionKey);
+    await _platformBridge.removePersistentValue(_sessionKey);
     notifyListeners();
   }
 
@@ -188,15 +230,17 @@ class LocalAuthDatabase extends ChangeNotifier {
   }
 
   Future<void> _persistDatabase({required bool saveSession}) async {
+    final encodedUsers =
+        jsonEncode(_users.map((u) => u.toJson()).toList(growable: false));
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(
-      _usersTableKey,
-      jsonEncode(_users.map((u) => u.toJson()).toList(growable: false)),
-    );
+    await prefs.setString(_usersTableKey, encodedUsers);
+    await _platformBridge.writePersistentValue(_usersTableKey, encodedUsers);
     if (saveSession && _currentUserId != null) {
       await prefs.setString(_sessionKey, _currentUserId!);
+      await _platformBridge.writePersistentValue(_sessionKey, _currentUserId!);
     } else if (!saveSession) {
       await prefs.remove(_sessionKey);
+      await _platformBridge.removePersistentValue(_sessionKey);
     }
   }
 

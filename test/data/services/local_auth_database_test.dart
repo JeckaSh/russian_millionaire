@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:white_city_monopoly/data/services/local_auth_database.dart';
+import 'package:white_city_monopoly/data/services/web_platform_bridge_stub.dart';
 import 'package:white_city_monopoly/main.dart';
 import 'package:white_city_monopoly/ui/features/game/view_models/game_view_model.dart';
 
@@ -79,6 +80,35 @@ void main() {
       expect(loginOk.success, isTrue);
       expect(db2.isAuthenticated, isTrue);
     });
+
+    test('restores accounts and session from persistent backup if SharedPreferences is cleared',
+        () async {
+      final memoryStore = <String, String>{};
+      final bridge = _InMemoryPersistentBridge(memoryStore);
+
+      final db1 = LocalAuthDatabase(platformBridge: bridge);
+      await db1.initialize();
+      final reg = await db1.register(
+        email: 'persist@mail.ru',
+        password: 'password123',
+        nickname: 'Хранитель',
+      );
+      expect(reg.success, isTrue);
+      expect(memoryStore.isNotEmpty, isTrue);
+
+      // Simulate SharedPreferences / localStorage being wiped across an update
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+
+      final db2 = LocalAuthDatabase(platformBridge: bridge);
+      await db2.initialize();
+      expect(db2.isAuthenticated, isTrue);
+      expect(db2.currentUser?.email, 'persist@mail.ru');
+      expect(db2.currentUser?.nickname, 'Хранитель');
+
+      // And SharedPreferences was healed automatically
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString('rm_local_db_users_v1'), isNotNull);
+    });
   });
 
   group('AuthScreen gate in BelyMonopolyApp', () {
@@ -149,4 +179,48 @@ void main() {
       expect(find.text('Одиночная игра'), findsOneWidget);
     });
   });
+}
+
+class _InMemoryPersistentBridge implements WebPlatformBridge {
+  _InMemoryPersistentBridge(this._store);
+  final Map<String, String> _store;
+
+  @override
+  Uri get currentBrowserUri => Uri.base;
+
+  @override
+  String? readSessionStorage(String key) => null;
+
+  @override
+  void writeSessionStorage(String key, String value) {}
+
+  @override
+  void removeSessionStorage(String key) {}
+
+  @override
+  Future<String?> readPersistentValue(String key) async => _store[key];
+
+  @override
+  Future<void> writePersistentValue(String key, String value) async {
+    _store[key] = value;
+  }
+
+  @override
+  Future<void> removePersistentValue(String key) async {
+    _store.remove(key);
+  }
+
+  @override
+  bool get canNativeShare => false;
+
+  @override
+  Future<bool> shareInviteLink({
+    required String title,
+    required String text,
+    required String url,
+  }) async =>
+      false;
+
+  @override
+  void clearRoomQueryParamFromUrl() {}
 }

@@ -12,6 +12,13 @@ extension type _JsWindow._(JSObject _) implements JSObject {
   external _JsHistory get history;
   external _JsNavigator get navigator;
   external _JsStorage? get sessionStorage;
+  external _JsPersistentStore? get rmPersistentStore;
+}
+
+extension type _JsPersistentStore._(JSObject _) implements JSObject {
+  external JSPromise<JSString?> getItem(String key);
+  external JSPromise<JSAny?> setItem(String key, String value);
+  external JSPromise<JSAny?> removeItem(String key);
 }
 
 extension type _JsLocation._(JSObject _) implements JSObject {
@@ -70,6 +77,36 @@ class _BrowserWebPlatformBridge implements WebPlatformBridge {
   void removeSessionStorage(String key) {
     try {
       _window.sessionStorage?.removeItem(key);
+    } catch (_) {}
+  }
+
+  @override
+  Future<String?> readPersistentValue(String key) async {
+    try {
+      final store = _window.rmPersistentStore;
+      if (store == null) return null;
+      final result = await store.getItem(key).toDart;
+      return result?.toDart;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Future<void> writePersistentValue(String key, String value) async {
+    try {
+      final store = _window.rmPersistentStore;
+      if (store == null) return;
+      await store.setItem(key, value).toDart;
+    } catch (_) {}
+  }
+
+  @override
+  Future<void> removePersistentValue(String key) async {
+    try {
+      final store = _window.rmPersistentStore;
+      if (store == null) return;
+      await store.removeItem(key).toDart;
     } catch (_) {}
   }
 

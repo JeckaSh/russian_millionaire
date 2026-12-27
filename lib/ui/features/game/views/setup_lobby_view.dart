@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../../data/services/custom_board_service.dart';
 import '../../../../data/services/settings_service.dart';
+import '../../../../domain/constants/bot_names.dart';
 import '../../../../domain/models/custom_board_map.dart';
 import '../../../../domain/models/game_board_map.dart';
 import '../../../../domain/models/game_rules_config.dart';
@@ -75,15 +76,6 @@ class _SetupLobbyViewState extends State<SetupLobbyView> {
     0xFF00ACC1,
   ];
 
-  static const List<String> _botNamesPool = <String>[
-    'Девелопер Бельский',
-    'Логист с Обши',
-    'Фермер Тверской',
-    'Инвестор Центра',
-    'Ритейлер Советской',
-    'Технопарк Нача',
-  ];
-
   _SetupStep _step = _SetupStep.selectCategory;
   BoardCategory _boardCategory = BoardCategory.classic;
   GameBoardId _selectedBoardId = GameBoardId.bely;
@@ -112,9 +104,17 @@ class _SetupLobbyViewState extends State<SetupLobbyView> {
 
     final otherTokens =
         TokenKind.values.where((t) => t != preferred).toList(growable: false);
+    final pickedBotNames = <String>[];
     _singleBotControllers = List<TextEditingController>.generate(
       5,
-      (i) => TextEditingController(text: _botNamesPool[i]),
+      (i) {
+        final name = pickRandomBotName(
+          usedNames: pickedBotNames,
+          fallback: 'ИИ-бот ${i + 1}',
+        );
+        pickedBotNames.add(name);
+        return TextEditingController(text: name);
+      },
     );
     _singleBotTokens = List<TokenKind>.generate(
       5,
@@ -172,11 +172,10 @@ class _SetupLobbyViewState extends State<SetupLobbyView> {
   }
 
   String _nextBotNameForDevice() {
-    final used = _deviceSlots.map((s) => s.controller.text.trim()).toSet();
-    for (final candidate in _botNamesPool) {
-      if (!used.contains(candidate)) return candidate;
-    }
-    return 'ИИ-бот ${_deviceSlots.length + 1}';
+    return pickRandomBotName(
+      usedNames: _deviceSlots.map((s) => s.controller.text.trim()),
+      fallback: 'ИИ-бот ${_deviceSlots.length + 1}',
+    );
   }
 
   String _nextHumanNameForDevice() {
@@ -219,7 +218,7 @@ class _SetupLobbyViewState extends State<SetupLobbyView> {
       if (nextIsBot &&
           (currentText.isEmpty || currentText.startsWith('Игрок'))) {
         slot.controller.text = _nextBotNameForDevice();
-      } else if (!nextIsBot && _botNamesPool.contains(currentText)) {
+      } else if (!nextIsBot && kDefaultBotNames.contains(currentText)) {
         slot.controller.text =
             index == 0 ? widget.settingsService.nickname : 'Игрок ${index + 1}';
       }
@@ -246,7 +245,7 @@ class _SetupLobbyViewState extends State<SetupLobbyView> {
         for (var i = 0; i < _singlePlayerBotCount; i++)
           PlayerConfig(
             name: _singleBotControllers[i].text.trim().isEmpty
-                ? _botNamesPool[i]
+                ? pickRandomBotName(fallback: 'ИИ-бот ${i + 1}')
                 : _singleBotControllers[i].text.trim(),
             isBot: true,
             colorValue: _palette[(i + 1) % _palette.length],
@@ -269,7 +268,9 @@ class _SetupLobbyViewState extends State<SetupLobbyView> {
           final raw = slot.controller.text.trim();
           return PlayerConfig(
             name: raw.isEmpty
-                ? (slot.isBot ? _botNamesPool[i % _botNamesPool.length] : 'Игрок ${i + 1}')
+                ? (slot.isBot
+                    ? pickRandomBotName(fallback: 'ИИ-бот ${i + 1}')
+                    : 'Игрок ${i + 1}')
                 : raw,
             isBot: slot.isBot,
             colorValue: _palette[i % _palette.length],
@@ -735,7 +736,7 @@ class _SetupLobbyViewState extends State<SetupLobbyView> {
             controller: _singleBotControllers[i],
             token: _singleBotTokens[i],
             onTokenSelected: (tk) => setState(() => _singleBotTokens[i] = tk),
-            hintText: _botNamesPool[i],
+            hintText: 'Имя бота',
             roleBadge: const _RoleBadge(
               isBot: true,
               lockedLabel: 'ИИ-бот',
@@ -792,9 +793,7 @@ class _SetupLobbyViewState extends State<SetupLobbyView> {
             token: _deviceSlots[i].token,
             onTokenSelected: (tk) =>
                 setState(() => _deviceSlots[i].token = tk),
-            hintText: _deviceSlots[i].isBot
-                ? _botNamesPool[i % _botNamesPool.length]
-                : 'Игрок ${i + 1}',
+            hintText: _deviceSlots[i].isBot ? 'Имя бота' : 'Игрок ${i + 1}',
             roleBadge: _RoleBadge(
               isBot: _deviceSlots[i].isBot,
               onToggle: () => _toggleDeviceSlotRole(i),
