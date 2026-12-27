@@ -104,14 +104,14 @@ class _BelyMonopolyAppState extends State<BelyMonopolyApp> {
   }
 
   Future<void> _bootstrapApp() async {
+    await _authDatabase.initialize();
+    final currentUser = _authDatabase.currentUser;
     await Future.wait<void>(<Future<void>>[
       _viewModel.initialize(),
-      _settingsService.initialize(),
-      _customBoardService.initialize(),
-      _authDatabase.initialize(),
+      _settingsService.initialize(userId: currentUser?.id),
+      _customBoardService.initialize(userId: currentUser?.id),
     ]);
     if (!mounted) return;
-    final currentUser = _authDatabase.currentUser;
     if (currentUser != null &&
         _settingsService.nickname != currentUser.nickname) {
       await _settingsService.setNickname(currentUser.nickname);
@@ -241,8 +241,13 @@ class _BelyMonopolyAppState extends State<BelyMonopolyApp> {
                 if (!_authDatabase.isAuthenticated) {
                   return AuthScreen(
                     authDatabase: _authDatabase,
-                    onAuthenticated: (user) {
-                      _settingsService.setNickname(user.nickname);
+                    onAuthenticated: (user) async {
+                      await _settingsService.setActiveUserId(
+                        user.id,
+                        fallbackNickname: user.nickname,
+                      );
+                      await _customBoardService.setActiveUserId(user.id);
+                      await _settingsService.setNickname(user.nickname);
                     },
                   );
                 }

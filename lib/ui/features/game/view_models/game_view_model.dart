@@ -11,6 +11,7 @@ import '../../../../domain/models/chronicle_entry.dart';
 import '../../../../domain/models/custom_board_map.dart';
 import '../../../../domain/models/event_card.dart';
 import '../../../../domain/models/game_board_map.dart';
+import '../../../../domain/models/game_rules_config.dart';
 import '../../../../domain/models/match_analytics_models.dart';
 import '../../../../domain/models/multiplayer_models.dart';
 import '../../../../domain/models/player.dart';
@@ -349,6 +350,14 @@ class GameViewModel extends ChangeNotifier {
   void Function(Map<String, dynamic> snapshot)? _onBroadcastSnapshot;
   void Function(RemotePlayerAction action)? _onSendRemoteAction;
   void Function(String playerId)? _onPlayerInactivityTimeout;
+  GameRulesConfig _rulesConfig = const GameRulesConfig();
+  GameRulesConfig get rulesConfig => _rulesConfig;
+  int _freeParkingPot = 0;
+  int get freeParkingPot => _freeParkingPot;
+  int? get remainingRounds => _rulesConfig.quickMode == QuickGameMode.roundLimit
+      ? max(0, _rulesConfig.roundLimit - _turnNumber + 1)
+      : null;
+
   int _snapshotSeq = 0;
   int _lastAppliedSnapshotSeq = -1;
 
@@ -680,6 +689,7 @@ class GameViewModel extends ChangeNotifier {
     bool passDeviceHandoff = false,
     GameBoardId boardId = GameBoardId.bely,
     CustomBoardMap? customBoard,
+    GameRulesConfig rulesConfig = const GameRulesConfig(),
   }) async {
     _clearMultiplayerBindings();
     _sessionGeneration++;
@@ -693,6 +703,8 @@ class GameViewModel extends ChangeNotifier {
       _selectedBoardId =
           GameBoardPreset.byId(boardId).isAvailable ? boardId : GameBoardId.bely;
     }
+    _rulesConfig = rulesConfig;
+    _freeParkingPot = 0;
     _passDeviceHandoffEnabled =
         passDeviceHandoff && configs.where((c) => !c.isBot).length >= 2;
     _awaitingTurnHandoff = false;
@@ -707,7 +719,7 @@ class GameViewModel extends ChangeNotifier {
           isBot: configs[i].isBot,
           colorValue: configs[i].colorValue,
           token: configs[i].token,
-          cash: 1500,
+          cash: rulesConfig.startingCash,
           position: 0,
         ),
     ];
@@ -717,6 +729,9 @@ class GameViewModel extends ChangeNotifier {
       if (tile.isPurchasable) {
         _properties[tile.index] = PropertyState(tileIndex: tile.index);
       }
+    }
+    if (rulesConfig.quickMode == QuickGameMode.fastStart) {
+      _applyFastStartDistribution();
     }
 
     _chanceDeck
@@ -966,6 +981,7 @@ class GameViewModel extends ChangeNotifier {
     bool? determineOrderByDice,
     GameBoardId boardId = GameBoardId.bely,
     CustomBoardMap? customBoard,
+    GameRulesConfig rulesConfig = const GameRulesConfig(),
   }) async {
     _cancelInactivityTimer();
     _sessionGeneration++;
@@ -990,6 +1006,8 @@ class GameViewModel extends ChangeNotifier {
     _lastLocalActivityPingAt = null;
     _snapshotSeq = 0;
     _lastAppliedSnapshotSeq = -1;
+    _rulesConfig = rulesConfig;
+    _freeParkingPot = 0;
 
     _players = <Player>[
       for (var i = 0; i < configs.length; i++)
@@ -1001,7 +1019,7 @@ class GameViewModel extends ChangeNotifier {
           isBot: configs[i].isBot,
           colorValue: configs[i].colorValue,
           token: configs[i].token,
-          cash: 1500,
+          cash: rulesConfig.startingCash,
           position: 0,
         ),
     ];
@@ -1011,6 +1029,9 @@ class GameViewModel extends ChangeNotifier {
       if (tile.isPurchasable) {
         _properties[tile.index] = PropertyState(tileIndex: tile.index);
       }
+    }
+    if (rulesConfig.quickMode == QuickGameMode.fastStart) {
+      _applyFastStartDistribution();
     }
 
     _chanceDeck
@@ -1535,6 +1556,8 @@ class GameViewModel extends ChangeNotifier {
       'phaseBeforeTrade': _phaseBeforeTrade.index,
       'banner': _latestBanner?.toJson(),
       'cameraFocus': _latestCameraFocus?.toJson(),
+      'rulesConfig': _rulesConfig.toJson(),
+      'freeParkingPot': _freeParkingPot,
       'reactions': _activeReactions.values.map((r) => r.toJson()).toList(),
       'pendingCreditorId': _pendingCreditorId,
       'winnerId': _winner?.id,
@@ -1692,6 +1715,12 @@ class GameViewModel extends ChangeNotifier {
         _latestCameraFocus = parsedFocus;
       }
     }
+
+    final rawRules = snapshot['rulesConfig'] as Map<String, dynamic>?;
+    _rulesConfig = rawRules != null
+        ? GameRulesConfig.fromJson(rawRules)
+        : const GameRulesConfig();
+    _freeParkingPot = (snapshot['freeParkingPot'] as int?) ?? 0;
 
     final rawReactions =
         snapshot['reactions'] as List<dynamic>? ?? const <dynamic>[];
@@ -2034,6 +2063,9 @@ class GameViewModel extends ChangeNotifier {
     final state = propertyStateOf(tileIndex);
     final ownerId = state.ownerId;
     if (ownerId == null || state.isMortgaged) return 0;
+    if (_rulesConfig.noRentInJail && playerById(ownerId)?.inJail == true) {
+      return 0;
+    }
 
     switch (tile.type) {
       case TileType.street:
@@ -2687,6 +2719,27 @@ class GameViewModel extends ChangeNotifier {
 
     switch (tile.type) {
       case TileType.start:
+        if (_rulesConfig.doubleStartLandingBonus) {
+          final boosted = actor.copyWith(cash: actor.cash + 200);
+          _updatePlayer(boosted);
+          _emitBanner(
+            tag: 'СТАРТ ×2',
+            title: '${boosted.name} точно на старте!',
+            subtitle: 'Дополнительный бонус +200 млн (итого +400 млн)',
+            tone: ConsoleBannerTone.deal,
+          );
+          _recordEvent(
+            actor: boosted,
+            category: ChronicleCategory.tax,
+            title: 'Точное попадание на Старт (+200 млн)',
+            details:
+                'По домашнему правилу начислен дополнительный бонус +200 млн.',
+            amountBadge: '+200 млн',
+            isPositiveAmount: true,
+            balanceAfter: boosted.cash,
+            tileIndex: 0,
+          );
+        }
         _finishPostLandingPhase();
 
       case TileType.jail:
@@ -2701,14 +2754,37 @@ class GameViewModel extends ChangeNotifier {
         _finishPostLandingPhase();
 
       case TileType.freeParking:
-        _recordEvent(
-          actor: actor,
-          category: ChronicleCategory.move,
-          title: 'Отдых: «Лаунж-сквер у набережной»',
-          details: 'Бесплатная парковка и кофе с видом на излучину Обши.',
-          balanceAfter: actor.cash,
-          tileIndex: 20,
-        );
+        if (_rulesConfig.freeParkingJackpot && _freeParkingPot > 0) {
+          final pot = _freeParkingPot;
+          _freeParkingPot = 0;
+          final rewarded = actor.copyWith(cash: actor.cash + pot);
+          _updatePlayer(rewarded);
+          _emitBanner(
+            tag: 'БАНК ПАРКОВКИ',
+            title: '${rewarded.name} забирает $pot млн!',
+            subtitle: 'Накопленные налоги и штрафы достаются игроку',
+            tone: ConsoleBannerTone.deal,
+          );
+          _recordEvent(
+            actor: rewarded,
+            category: ChronicleCategory.tax,
+            title: 'Банк Бесплатной парковки: +$pot млн',
+            details: 'Вы забрали весь накопленный банк штрафов и налогов.',
+            amountBadge: '+$pot млн',
+            isPositiveAmount: true,
+            balanceAfter: rewarded.cash,
+            tileIndex: 20,
+          );
+        } else {
+          _recordEvent(
+            actor: actor,
+            category: ChronicleCategory.move,
+            title: 'Отдых: «Лаунж-сквер у набережной»',
+            details: 'Бесплатная парковка и отдых.',
+            balanceAfter: actor.cash,
+            tileIndex: 20,
+          );
+        }
         _finishPostLandingPhase();
 
       case TileType.goToJail:
@@ -2735,6 +2811,9 @@ class GameViewModel extends ChangeNotifier {
         _finishPostLandingPhase();
 
       case TileType.tax:
+        if (_rulesConfig.freeParkingJackpot) {
+          _freeParkingPot += tile.taxAmount;
+        }
         final afterCash = actor.cash - tile.taxAmount;
         _recordEvent(
           actor: actor,
@@ -4501,7 +4580,13 @@ class GameViewModel extends ChangeNotifier {
     );
 
     final activePlayers = _players.where((p) => !p.isBankrupt).toList();
-    if (activePlayers.length <= 1) {
+    if (_rulesConfig.quickMode == QuickGameMode.firstBankruptcy ||
+        activePlayers.length <= 1) {
+      if (_rulesConfig.quickMode == QuickGameMode.firstBankruptcy &&
+          activePlayers.length > 1) {
+        finishMatchByNetWorth();
+        return;
+      }
       _winner = activePlayers.isEmpty ? bankrupted : activePlayers.first;
       _finalizeMatchAnalyticsBeforeGameOver();
       _phase = TurnPhase.gameOver;
@@ -4530,6 +4615,24 @@ class GameViewModel extends ChangeNotifier {
     }
 
     _advanceToNextPlayer();
+  }
+
+  void _applyFastStartDistribution() {
+    final pool = tiles.where((t) => t.isPurchasable).toList()..shuffle(_random);
+    for (var i = 0; i < _players.length; i++) {
+      var player = _players[i];
+      var dealt = 0;
+      for (final tile in pool) {
+        if (dealt >= 2) break;
+        final state = _properties[tile.index];
+        if (state == null || state.ownerId != null) continue;
+        if (player.cash - tile.price < 200) continue;
+        player = player.copyWith(cash: player.cash - tile.price);
+        _properties[tile.index] = state.copyWith(ownerId: player.id);
+        dealt++;
+      }
+      _players[i] = player;
+    }
   }
 
   void finishMatchByNetWorth() {
@@ -4632,6 +4735,11 @@ class GameViewModel extends ChangeNotifier {
     }
     if (advancedRound) {
       _captureNetWorthRoundPoint(_turnNumber);
+      if (_rulesConfig.quickMode == QuickGameMode.roundLimit &&
+          _turnNumber > _rulesConfig.roundLimit) {
+        finishMatchByNetWorth();
+        return;
+      }
     }
 
     _currentPlayerIndex = nextIndex;

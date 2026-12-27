@@ -8,15 +8,33 @@ import '../../domain/models/custom_board_map.dart';
 class CustomBoardService extends ChangeNotifier {
   static const String _storageKey = 'russian_millionaire_custom_boards_v1';
 
+  String? _activeUserId;
   final List<CustomBoardMap> _boards = <CustomBoardMap>[];
   List<CustomBoardMap> get boards => List<CustomBoardMap>.unmodifiable(_boards);
 
   bool _loaded = false;
   bool get isLoaded => _loaded;
 
-  Future<void> initialize() async {
+  String get _scopedKey {
+    final uid = _activeUserId;
+    if (uid == null || uid.isEmpty) return _storageKey;
+    return '${_storageKey}_$uid';
+  }
+
+  Future<void> initialize({String? userId}) async {
+    _activeUserId = userId;
+    await _loadFromPrefs();
+  }
+
+  Future<void> setActiveUserId(String? userId) async {
+    if (_activeUserId == userId && _loaded) return;
+    _activeUserId = userId;
+    await _loadFromPrefs();
+  }
+
+  Future<void> _loadFromPrefs() async {
     final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(_storageKey);
+    final raw = prefs.getString(_scopedKey);
     _boards.clear();
     if (raw != null && raw.trim().isNotEmpty) {
       try {
@@ -71,9 +89,26 @@ class CustomBoardService extends ChangeNotifier {
     await _persist();
   }
 
+  List<Map<String, dynamic>> exportBoardsJson() =>
+      _boards.map((b) => b.toJson()).toList(growable: false);
+
+  Future<int> importBoardsJson(List<dynamic> rawBoards) async {
+    var imported = 0;
+    for (final item in rawBoards) {
+      if (item is Map<String, dynamic>) {
+        final board = CustomBoardMap.fromJson(item);
+        if (board.id.isNotEmpty) {
+          await saveBoard(board);
+          imported++;
+        }
+      }
+    }
+    return imported;
+  }
+
   Future<void> _persist() async {
     final prefs = await SharedPreferences.getInstance();
     final encoded = jsonEncode(_boards.map((b) => b.toJson()).toList());
-    await prefs.setString(_storageKey, encoded);
+    await prefs.setString(_scopedKey, encoded);
   }
 }

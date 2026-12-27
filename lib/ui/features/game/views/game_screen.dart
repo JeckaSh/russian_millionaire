@@ -1,5 +1,6 @@
 import 'package:flame/game.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../../../data/services/custom_board_service.dart';
 import '../../../../data/services/local_auth_database.dart';
@@ -7,11 +8,13 @@ import '../../../../data/services/multiplayer_service.dart';
 import '../../../../data/services/pwa_install_service.dart';
 import '../../../../data/services/room_invite_helper.dart';
 import '../../../../data/services/settings_service.dart';
+import '../../../../data/services/sound_feedback_service.dart';
 import '../../../../domain/models/chronicle_entry.dart';
 import '../../../../domain/models/event_card.dart';
 import '../../../../domain/models/multiplayer_models.dart';
 import '../../../../domain/models/player.dart';
 import '../../../../domain/models/player_reaction.dart';
+import '../../../../domain/models/trade_and_auction_models.dart';
 import '../../../core/app_theme.dart';
 import '../../../core/widgets/game_ui_kit.dart';
 import '../../../core/widgets/qr_code_view.dart';
@@ -73,6 +76,10 @@ class _GameScreenState extends State<GameScreen> {
   _MenuSection _section = _MenuSection.mainMenu;
   bool _handledInitialInviteRoute = false;
   bool _reactionWheelOpen = false;
+  final Set<String> _dismissedHints = <String>{};
+  static const SoundFeedbackService _sound = SoundFeedbackService();
+  TurnPhase? _lastSoundPhase;
+  int _lastBannerSeqSound = 0;
 
   @override
   void initState() {
@@ -82,6 +89,9 @@ class _GameScreenState extends State<GameScreen> {
     if (_ownsCustomBoardService) {
       _customBoardService.initialize();
     }
+    _lastSoundPhase = widget.viewModel.phase;
+    _lastBannerSeqSound = widget.viewModel.latestBanner?.seq ?? 0;
+    widget.viewModel.addListener(_handleSoundFeedback);
     _flameGame = BelyMonopolyGame(
       viewModel: widget.viewModel,
       settingsService: widget.settingsService,
@@ -96,8 +106,36 @@ class _GameScreenState extends State<GameScreen> {
     );
   }
 
+  void _handleSoundFeedback() {
+    final enabled = widget.settingsService.soundEnabled;
+    if (!enabled) return;
+    final vm = widget.viewModel;
+    if (vm.phase != _lastSoundPhase) {
+      final prevPhase = _lastSoundPhase;
+      _lastSoundPhase = vm.phase;
+      if (vm.phase == TurnPhase.rolling) {
+        _sound.playDiceRoll(enabled: true);
+      } else if (vm.phase == TurnPhase.auction) {
+        _sound.playAuctionTap(enabled: true);
+      } else if (prevPhase == TurnPhase.awaitingBuyDecision &&
+          vm.phase != TurnPhase.auction) {
+        _sound.playDealChime(enabled: true);
+      }
+    }
+    final banner = vm.latestBanner;
+    if (banner != null && banner.seq != _lastBannerSeqSound) {
+      _lastBannerSeqSound = banner.seq;
+      if (banner.tone == ConsoleBannerTone.alert) {
+        _sound.playAlert(enabled: true);
+      } else if (banner.tone == ConsoleBannerTone.deal) {
+        _sound.playDealChime(enabled: true);
+      }
+    }
+  }
+
   @override
   void dispose() {
+    widget.viewModel.removeListener(_handleSoundFeedback);
     widget.viewModel.pauseTimersOnScreenDispose();
     widget.multiplayerService.pauseTimersOnScreenDispose();
     if (_ownsCustomBoardService) {
@@ -144,6 +182,7 @@ class _GameScreenState extends State<GameScreen> {
             menuScreen = SettingsView(
               settingsService: widget.settingsService,
               authDatabase: widget.authDatabase,
+              customBoardService: _customBoardService,
               onBack: () => setState(() => _section = _MenuSection.mainMenu),
             );
           } else if (_section == _MenuSection.constructor) {
@@ -206,22 +245,81 @@ class _GameScreenState extends State<GameScreen> {
           );
         }
 
-        return Listener(
-          behavior: HitTestBehavior.translucent,
-          onPointerDown: (_) => widget.viewModel.notifyLocalUserActivity(),
-          child: Scaffold(
-            body: SafeArea(
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  if (widget.viewModel.isSpectator) {
-                    return _buildSpectatorTvTableLayout(context);
-                  }
-                  final isWide = constraints.maxWidth >= 880;
-                  if (isWide) {
-                    return _buildWideLayout(context);
-                  }
-                  return _buildCompactMobileLayout(context);
-                },
+        return CallbackShortcuts(
+          bindings: <ShortcutActivator, VoidCallback>{
+            const SingleActivator(LogicalKeyboardKey.space): () {
+              final vm = widget.viewModel;
+              if (vm.phase == TurnPhase.determiningOrder &&
+                  vm.canControlCurrentTurn) {
+                vm.rollForTurnOrder();
+              } else if (vm.phase == TurnPhase.waitingForRoll &&
+                  vm.canControlCurrentTurn &&
+                  !vm.awaitingTurnHandoff) {
+                vm.rollDiceAndMove();
+              } else if (vm.phase == TurnPhase.readyToEndTurn &&
+                  vm.canControlCurrentTurn) {
+                vm.endTurn();
+              }
+            },
+            const SingleActivator(LogicalKeyboardKey.keyB): () {
+              final vm = widget.viewModel;
+              if (vm.phase == TurnPhase.awaitingBuyDecision &&
+                  vm.canControlCurrentTurn) {
+                vm.buyCurrentProperty();
+              }
+            },
+            const SingleActivator(LogicalKeyboardKey.keyA): () {
+              final vm = widget.viewModel;
+              if (vm.phase == TurnPhase.awaitingBuyDecision &&
+                  vm.canControlCurrentTurn) {
+                vm.skipBuyingProperty();
+              }
+            },
+            const SingleActivator(LogicalKeyboardKey.keyT): () {
+              final vm = widget.viewModel;
+              if (vm.canInitiateTrade) {
+                showTradeBuilderSheet(context, viewModel: vm);
+              }
+            },
+            const SingleActivator(LogicalKeyboardKey.keyJ): () {
+              showChronicleSheet(context, viewModel: widget.viewModel);
+            },
+            const SingleActivator(LogicalKeyboardKey.digit0): () {
+              if (widget.viewModel.cameraFollowActive) {
+                widget.viewModel.toggleCameraFollow();
+              }
+              _flameGame.resetCameraOverview();
+            },
+            const SingleActivator(LogicalKeyboardKey.numpad0): () {
+              if (widget.viewModel.cameraFollowActive) {
+                widget.viewModel.toggleCameraFollow();
+              }
+              _flameGame.resetCameraOverview();
+            },
+          },
+          child: Focus(
+            autofocus: true,
+            child: Listener(
+              behavior: HitTestBehavior.translucent,
+              onPointerDown: (_) {
+                _sound.unlock(enabled: widget.settingsService.soundEnabled);
+                widget.viewModel.notifyLocalUserActivity();
+              },
+              child: Scaffold(
+                body: SafeArea(
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      if (widget.viewModel.isSpectator) {
+                        return _buildSpectatorTvTableLayout(context);
+                      }
+                      final isWide = constraints.maxWidth >= 880;
+                      if (isWide) {
+                        return _buildWideLayout(context);
+                      }
+                      return _buildCompactMobileLayout(context);
+                    },
+                  ),
+                ),
               ),
             ),
           ),
@@ -382,6 +480,12 @@ class _GameScreenState extends State<GameScreen> {
                 ),
               if (vm.phase == TurnPhase.gameOver)
                 Positioned.fill(child: _buildVictoryOverlay(context)),
+              Positioned(
+                left: 12,
+                top: 58,
+                right: 12,
+                child: _buildBeginnerHintBanner(),
+              ),
               Positioned.fill(
                 child: ConsoleBannerOverlay(banner: vm.latestBanner),
               ),
@@ -541,6 +645,12 @@ class _GameScreenState extends State<GameScreen> {
                 ),
               if (widget.viewModel.phase == TurnPhase.gameOver)
                 Positioned.fill(child: _buildVictoryOverlay(context)),
+              Positioned(
+                left: 10,
+                right: 10,
+                top: 56,
+                child: _buildBeginnerHintBanner(),
+              ),
               Positioned.fill(
                 child: ConsoleBannerOverlay(
                   banner: widget.viewModel.latestBanner,
@@ -1288,6 +1398,91 @@ class _GameScreenState extends State<GameScreen> {
             },
           ),
       ],
+    );
+  }
+
+  Widget _buildBeginnerHintBanner() {
+    if (!widget.settingsService.hintsEnabled ||
+        widget.viewModel.isSpectator ||
+        _reactionWheelOpen) {
+      return const SizedBox.shrink();
+    }
+    final vm = widget.viewModel;
+    String? key;
+    String? message;
+    if (vm.phase == TurnPhase.determiningOrder && vm.canControlCurrentTurn) {
+      key = 'order';
+      message =
+          'Совет: бросьте кубики (или нажмите Пробел), чтобы определить очерёдность ходов.';
+    } else if (vm.phase == TurnPhase.awaitingBuyDecision &&
+        vm.canControlCurrentTurn) {
+      key = 'buy';
+      message =
+          'Совет: отказ от покупки запускает аукцион (клавиша A), покупка — B.';
+    } else if (vm.phase == TurnPhase.auction) {
+      key = 'auction';
+      message =
+          'Совет: на аукционе можно поднять ставку (+10/+50/+100 млн) или спасовать.';
+    } else if (vm.phase == TurnPhase.resolvingDebt && vm.canControlCurrentTurn) {
+      key = 'debt';
+      message =
+          'Совет: заложите участок (50% цены) или продайте филиалы, чтобы закрыть долг.';
+    } else if (vm.phase == TurnPhase.waitingForRoll &&
+        vm.turnNumber <= 2 &&
+        vm.canControlCurrentTurn) {
+      key = 'roll';
+      message =
+          'Совет: соберите весь цветной квартал для ×2 ренты и строительства филиалов (Пробел — бросок).';
+    }
+    if (key == null || message == null || _dismissedHints.contains(key)) {
+      return const SizedBox.shrink();
+    }
+    final hintKey = key;
+    return Align(
+      alignment: Alignment.topCenter,
+      heightFactor: 1.0,
+      child: Container(
+        constraints: const BoxConstraints(maxWidth: 480),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+        decoration: BoxDecoration(
+          color: AppTheme.surfaceCard.withValues(alpha: 0.94),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: AppTheme.gold.withValues(alpha: 0.45)),
+          boxShadow: const <BoxShadow>[
+            BoxShadow(
+              color: Colors.black45,
+              blurRadius: 8,
+              offset: Offset(0, 3),
+            ),
+          ],
+        ),
+        child: Row(
+          children: <Widget>[
+            const Icon(
+              Icons.tips_and_updates_rounded,
+              size: 16,
+              color: AppTheme.amberLight,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                message,
+                style: const TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            InkWell(
+              onTap: () => setState(() => _dismissedHints.add(hintKey)),
+              child: const Padding(
+                padding: EdgeInsets.all(4),
+                child: Icon(Icons.close_rounded, size: 15),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -2344,59 +2539,35 @@ class _GameScreenState extends State<GameScreen> {
   }
 
   Widget _buildVictoryOverlay(BuildContext context) {
+    final customBoard = widget.viewModel.customBoard;
+    final canSaveBoard = customBoard != null &&
+        _customBoardService.boardById(customBoard.id) == null;
     return VictoryAnalyticsOverlay(
       viewModel: widget.viewModel,
       onReturnToMainMenu: _goToMainMenu,
+      onSaveCustomBoard: canSaveBoard
+          ? () => _customBoardService.saveBoard(customBoard)
+          : null,
     );
   }
 
   Widget _buildDesktopChronicleCard(BuildContext context) {
-    final entries = widget.viewModel.chronicle.take(6).toList(growable: false);
+    final count = widget.viewModel.chronicle.length;
     return GlassPanel(
       padding: const EdgeInsets.all(14),
       borderRadius: 18,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Row(
-            children: <Widget>[
-              const Icon(
-                Icons.receipt_long_rounded,
-                color: AppTheme.goldLight,
-                size: 18,
-              ),
-              const SizedBox(width: 8),
-              const Expanded(
-                child: Text(
-                  'Журнал событий',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w900,
-                    fontSize: 14.5,
-                  ),
-                ),
-              ),
-              TextButton(
-                onPressed: () => showChronicleSheet(
-                  context,
-                  viewModel: widget.viewModel,
-                ),
-                child: Text('Все (${widget.viewModel.chronicle.length})'),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          for (final entry in entries)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: ChronicleEntryCard(
-                entry: entry,
-                compact: true,
-                onTapTile: entry.tileIndex == null
-                    ? null
-                    : () => widget.viewModel.selectTile(entry.tileIndex),
-              ),
-            ),
-        ],
+      child: GameActionButton(
+        label: count > 0
+            ? 'Открыть журнал событий ($count)'
+            : 'Открыть журнал событий',
+        icon: Icons.receipt_long_rounded,
+        variant: GameButtonVariant.secondary,
+        compact: true,
+        expand: true,
+        onPressed: () => showChronicleSheet(
+          context,
+          viewModel: widget.viewModel,
+        ),
       ),
     );
   }

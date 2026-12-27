@@ -8,15 +8,28 @@ import '../../../core/app_theme.dart';
 import '../../../core/widgets/game_ui_kit.dart';
 import '../view_models/game_view_model.dart';
 
-class VictoryAnalyticsOverlay extends StatelessWidget {
+class VictoryAnalyticsOverlay extends StatefulWidget {
   const VictoryAnalyticsOverlay({
     super.key,
     required this.viewModel,
     required this.onReturnToMainMenu,
+    this.onSaveCustomBoard,
   });
 
   final GameViewModel viewModel;
   final VoidCallback onReturnToMainMenu;
+  final Future<void> Function()? onSaveCustomBoard;
+
+  @override
+  State<VictoryAnalyticsOverlay> createState() =>
+      _VictoryAnalyticsOverlayState();
+}
+
+class _VictoryAnalyticsOverlayState extends State<VictoryAnalyticsOverlay> {
+  bool _savedBoard = false;
+
+  GameViewModel get viewModel => widget.viewModel;
+  VoidCallback get onReturnToMainMenu => widget.onReturnToMainMenu;
 
   String _describeBreakawayInsight(
     List<NetWorthRoundPoint> history,
@@ -259,6 +272,26 @@ class VictoryAnalyticsOverlay extends StatelessWidget {
                     ),
                   ),
                 const SizedBox(height: 10),
+                if (widget.onSaveCustomBoard != null) ...<Widget>[
+                  GameActionButton(
+                    label: _savedBoard
+                        ? 'Поле сохранено в «Мои поля»'
+                        : 'Сохранить поле «${viewModel.customBoard!.cityTitle}» к себе',
+                    icon: _savedBoard
+                        ? Icons.bookmark_added_rounded
+                        : Icons.bookmark_add_outlined,
+                    variant: GameButtonVariant.secondary,
+                    expand: true,
+                    onPressed: _savedBoard
+                        ? null
+                        : () async {
+                            await widget.onSaveCustomBoard!.call();
+                            if (!mounted) return;
+                            setState(() => _savedBoard = true);
+                          },
+                  ),
+                  const SizedBox(height: 8),
+                ],
                 GameActionButton(
                   label: 'В главное меню',
                   icon: Icons.replay_rounded,

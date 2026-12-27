@@ -1,5 +1,9 @@
-import 'package:flutter/material.dart';
+import 'dart:convert';
 
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../../../../data/services/custom_board_service.dart';
 import '../../../../data/services/local_auth_database.dart';
 import '../../../../data/services/settings_service.dart';
 import '../../../../domain/models/player.dart';
@@ -12,11 +16,13 @@ class SettingsView extends StatefulWidget {
     super.key,
     required this.settingsService,
     this.authDatabase,
+    this.customBoardService,
     required this.onBack,
   });
 
   final SettingsService settingsService;
   final LocalAuthDatabase? authDatabase;
+  final CustomBoardService? customBoardService;
   final VoidCallback onBack;
 
   @override
@@ -63,6 +69,92 @@ class _SettingsViewState extends State<SettingsView> {
         duration: const Duration(seconds: 2),
       ),
     );
+  }
+
+  Future<void> _exportProfileJson() async {
+    final payload = <String, dynamic>{
+      'version': 1,
+      'profile': widget.settingsService.exportProfilePayload(),
+      if (widget.customBoardService != null)
+        'customBoards': widget.customBoardService!.exportBoardsJson(),
+    };
+    final jsonStr = const JsonEncoder.withIndent('  ').convert(payload);
+    await Clipboard.setData(ClipboardData(text: jsonStr));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        behavior: SnackBarBehavior.floating,
+        margin: EdgeInsets.fromLTRB(16, 0, 16, 64),
+        content: Text('Резервная копия профиля и полей скопирована в буфер (JSON)'),
+        duration: Duration(seconds: 3),
+      ),
+    );
+  }
+
+  Future<void> _showImportDialog() async {
+    final ctrl = TextEditingController();
+    final raw = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppTheme.surfaceCard,
+        title: const Text('Импорт профиля (JSON)'),
+        content: TextField(
+          controller: ctrl,
+          maxLines: 6,
+          decoration: const InputDecoration(
+            hintText: 'Вставьте JSON, полученный при экспорте',
+          ),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(ctrl.text),
+            child: const Text('Импортировать'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (raw == null || raw.trim().isEmpty) return;
+
+    try {
+      final decoded = jsonDecode(raw.trim());
+      if (decoded is! Map<String, dynamic>) {
+        throw const FormatException('Invalid root');
+      }
+      final profile = decoded['profile'];
+      if (profile is Map<String, dynamic>) {
+        await widget.settingsService.importProfilePayload(profile);
+        _nicknameController.text = widget.settingsService.nickname;
+      }
+      var boardsCount = 0;
+      final boards = decoded['customBoards'];
+      if (boards is List && widget.customBoardService != null) {
+        boardsCount = await widget.customBoardService!.importBoardsJson(boards);
+      }
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          margin: const EdgeInsets.fromLTRB(16, 0, 16, 64),
+          content: Text(
+            'Профиль импортирован${boardsCount > 0 ? ' (полей: $boardsCount)' : ''}',
+          ),
+        ),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          behavior: SnackBarBehavior.floating,
+          margin: EdgeInsets.fromLTRB(16, 0, 16, 64),
+          content: Text('Не удалось прочитать JSON-файл профиля.'),
+        ),
+      );
+    }
   }
 
   @override
@@ -318,6 +410,66 @@ class _SettingsViewState extends State<SettingsView> {
                                   ),
                                 ],
                               ),
+                              const SizedBox(height: 8),
+                              Row(
+                                children: <Widget>[
+                                  const Icon(
+                                    Icons.volume_up_rounded,
+                                    color: AppTheme.goldLight,
+                                    size: 18,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  const Expanded(
+                                    child: Text(
+                                      'Звук и виброотклик',
+                                      style: TextStyle(
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w900,
+                                      ),
+                                    ),
+                                  ),
+                                  Switch.adaptive(
+                                    value: widget.settingsService.soundEnabled,
+                                    activeThumbColor: AppTheme.goldLight,
+                                    activeTrackColor:
+                                        AppTheme.gold.withValues(alpha: 0.42),
+                                    materialTapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                    onChanged:
+                                        widget.settingsService.setSoundEnabled,
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 8),
+                              Row(
+                                children: <Widget>[
+                                  const Icon(
+                                    Icons.tips_and_updates_rounded,
+                                    color: AppTheme.goldLight,
+                                    size: 18,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  const Expanded(
+                                    child: Text(
+                                      'Подсказки для новичков',
+                                      style: TextStyle(
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w900,
+                                      ),
+                                    ),
+                                  ),
+                                  Switch.adaptive(
+                                    value: widget.settingsService.hintsEnabled,
+                                    activeThumbColor: AppTheme.goldLight,
+                                    activeTrackColor:
+                                        AppTheme.gold.withValues(alpha: 0.42),
+                                    materialTapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                    onChanged:
+                                        widget.settingsService.setHintsEnabled,
+                                  ),
+                                ],
+                              ),
                             ],
                           ),
                         ),
@@ -455,6 +607,27 @@ class _SettingsViewState extends State<SettingsView> {
                           ),
                           const SizedBox(height: 10),
                         ],
+                        Row(
+                          children: <Widget>[
+                            Expanded(
+                              child: OutlinedButton.icon(
+                                onPressed: _exportProfileJson,
+                                icon: const Icon(Icons.upload_rounded, size: 17),
+                                label: const Text('Экспорт JSON'),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: OutlinedButton.icon(
+                                onPressed: _showImportDialog,
+                                icon:
+                                    const Icon(Icons.download_rounded, size: 17),
+                                label: const Text('Импорт JSON'),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
                         GameActionButton(
                           label: 'Вернуться в главное меню',
                           icon: Icons.arrow_back_rounded,
@@ -462,6 +635,17 @@ class _SettingsViewState extends State<SettingsView> {
                           compact: true,
                           expand: true,
                           onPressed: _handleBack,
+                        ),
+                        const SizedBox(height: 10),
+                        const Center(
+                          child: Text(
+                            'Русский Миллионер • Версия 0.0.17',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: AppTheme.mutedText,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
                         ),
                       ],
                     ),

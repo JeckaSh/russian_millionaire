@@ -4,11 +4,13 @@ import '../../../../data/services/custom_board_service.dart';
 import '../../../../data/services/settings_service.dart';
 import '../../../../domain/models/custom_board_map.dart';
 import '../../../../domain/models/game_board_map.dart';
+import '../../../../domain/models/game_rules_config.dart';
 import '../../../../domain/models/player.dart';
 import '../../../core/app_theme.dart';
 import '../../../core/widgets/game_ui_kit.dart';
 import '../view_models/game_view_model.dart';
 import 'board_map_selector.dart';
+import 'game_rules_card.dart';
 import 'rules_guide_sheet.dart';
 
 enum LocalGameFormat {
@@ -62,6 +64,7 @@ class SetupLobbyView extends StatefulWidget {
 
 class _SetupLobbyViewState extends State<SetupLobbyView> {
   static const int maxPlayers = 6;
+  GameRulesConfig _rulesConfig = const GameRulesConfig();
 
   static const List<int> _palette = <int>[
     0xFFE53935,
@@ -286,6 +289,7 @@ class _SetupLobbyViewState extends State<SetupLobbyView> {
           _passDeviceHandoffEnabled,
       boardId: _selectedBoardId,
       customBoard: selectedCustom,
+      rulesConfig: _rulesConfig,
     );
   }
 
@@ -631,6 +635,11 @@ class _SetupLobbyViewState extends State<SetupLobbyView> {
             _buildSinglePlayerSection()
           else
             _buildSameDeviceSection(),
+          const SizedBox(height: 12),
+          GameRulesCard(
+            rules: _rulesConfig,
+            onChanged: (next) => setState(() => _rulesConfig = next),
+          ),
           const SizedBox(height: 14),
           Row(
             children: <Widget>[

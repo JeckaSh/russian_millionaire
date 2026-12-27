@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 
 import '../../domain/models/custom_board_map.dart';
 import '../../domain/models/game_board_map.dart';
+import '../../domain/models/game_rules_config.dart';
 import '../../domain/models/multiplayer_models.dart';
 import '../../domain/models/player.dart';
 import '../../ui/features/game/view_models/game_view_model.dart';
@@ -697,7 +698,9 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  Future<bool> startMatch() async {
+  Future<bool> startMatch({
+    GameRulesConfig rulesConfig = const GameRulesConfig(),
+  }) async {
     final vm = _attachedViewModel;
     if (!canStartMatch || vm == null || _roomCode == null) return false;
 
@@ -740,6 +743,7 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
       onPlayerInactivityTimeout: _handleInactivityKickOnHost,
       boardId: _boardId,
       customBoard: _customBoard,
+      rulesConfig: rulesConfig,
     );
 
     final initialSnapshot = vm.exportMultiplayerSnapshot();

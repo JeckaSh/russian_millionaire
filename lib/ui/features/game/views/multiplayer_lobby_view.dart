@@ -8,6 +8,7 @@ import '../../../../data/services/settings_service.dart';
 import '../../../../data/services/web_platform_bridge.dart';
 import '../../../../domain/models/custom_board_map.dart';
 import '../../../../domain/models/game_board_map.dart';
+import '../../../../domain/models/game_rules_config.dart';
 import '../../../../domain/models/multiplayer_models.dart';
 import '../../../../domain/models/player.dart';
 import '../../../core/app_theme.dart';
@@ -15,6 +16,7 @@ import '../../../core/widgets/game_ui_kit.dart';
 import '../../../core/widgets/qr_code_view.dart';
 import '../view_models/game_view_model.dart';
 import 'board_map_selector.dart';
+import 'game_rules_card.dart';
 import 'setup_lobby_view.dart';
 
 enum _MultiplayerFlowScreen {
@@ -57,6 +59,7 @@ class _MultiplayerLobbyViewState extends State<MultiplayerLobbyView> {
   BoardCategory _boardCategory = BoardCategory.classic;
   GameBoardId _selectedBoardId = GameBoardId.bely;
   String? _selectedCustomBoardId;
+  GameRulesConfig _rulesConfig = const GameRulesConfig();
   late _MultiplayerFlowScreen _flowScreen;
 
   @override
@@ -1622,7 +1625,12 @@ class _MultiplayerLobbyViewState extends State<MultiplayerLobbyView> {
               for (var i = 0; i < emptySlotsCount; i++)
                 _buildEmptyWaitingSlot(),
               const SizedBox(height: 14),
-              if (mp.isHost)
+              if (mp.isHost) ...<Widget>[
+                GameRulesCard(
+                  rules: _rulesConfig,
+                  onChanged: (next) => setState(() => _rulesConfig = next),
+                ),
+                const SizedBox(height: 12),
                 GameActionButton(
                   label: mp.canStartMatch
                       ? 'Начать сетевую партию (${mp.slots.length} уч.)'
@@ -1630,9 +1638,11 @@ class _MultiplayerLobbyViewState extends State<MultiplayerLobbyView> {
                   icon: Icons.play_arrow_rounded,
                   variant: GameButtonVariant.emerald,
                   expand: true,
-                  onPressed: mp.canStartMatch ? mp.startMatch : null,
-                )
-              else
+                  onPressed: mp.canStartMatch
+                      ? () => mp.startMatch(rulesConfig: _rulesConfig)
+                      : null,
+                ),
+              ] else
                 Container(
                   width: double.infinity,
                   padding: const EdgeInsets.symmetric(

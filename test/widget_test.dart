@@ -630,9 +630,15 @@ void main() {
 
     await tester.enterText(find.byType(TextField), 'Бельский Инвестор');
     await tester.tap(find.text('Сохранить никнейм'));
+    await tester.pump(const Duration(seconds: 3));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Вернуться в главное меню'));
+    final backToMenuBtn = find.text('Вернуться в главное меню');
+    ScaffoldMessenger.of(tester.element(backToMenuBtn)).hideCurrentSnackBar();
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(backToMenuBtn);
+    await tester.pumpAndSettle();
+    await tester.tap(backToMenuBtn);
     await tester.pumpAndSettle();
     expect(find.text('Игрок: Бельский Инвестор'), findsOneWidget);
 
@@ -756,7 +762,10 @@ void main() {
     expect(find.text('Начать игру'), findsOneWidget);
 
     // Return to Main Menu and open "Сетевая игра" -> "На одном устройстве"
-    await tester.tap(find.text('Назад'));
+    final backBtn = find.text('Назад');
+    await tester.ensureVisible(backBtn);
+    await tester.pumpAndSettle();
+    await tester.tap(backBtn);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Назад'));
     await tester.pumpAndSettle();

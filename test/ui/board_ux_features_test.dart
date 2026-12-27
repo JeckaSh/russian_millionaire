@@ -13,8 +13,10 @@ import 'package:white_city_monopoly/data/services/pwa_install_service.dart';
 import 'package:white_city_monopoly/data/services/room_transport.dart';
 import 'package:white_city_monopoly/data/services/settings_service.dart';
 import 'package:white_city_monopoly/data/services/themed_board_generator.dart';
+import 'package:white_city_monopoly/domain/models/custom_board_map.dart';
 import 'package:white_city_monopoly/domain/models/event_card.dart';
 import 'package:white_city_monopoly/domain/models/game_board_map.dart';
+import 'package:white_city_monopoly/domain/models/game_rules_config.dart';
 import 'package:white_city_monopoly/domain/models/multiplayer_models.dart';
 import 'package:white_city_monopoly/domain/models/player.dart';
 import 'package:white_city_monopoly/domain/models/player_reaction.dart';
@@ -390,11 +392,14 @@ void main() {
       expect(find.text('Кинематографичная камера'), findsOneWidget);
       expect(settings.cinematicCameraEnabled, isTrue);
 
-      await tester.tap(find.byType(Switch));
+      await tester.tap(find.byType(Switch).first);
       await tester.pumpAndSettle();
       expect(settings.cinematicCameraEnabled, isFalse);
 
-      await tester.tap(find.text('Вернуться в главное меню'));
+      final backBtn = find.text('Вернуться в главное меню');
+      await tester.ensureVisible(backBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(backBtn);
       await tester.pumpAndSettle();
 
       // 2. Open Same-Device setup via Сетевая игра -> На одном устройстве -> Классические поля -> Далее, start match!
@@ -526,7 +531,10 @@ void main() {
       expect(find.text('Начать игру'), findsOneWidget);
 
       // Step 2 "Назад" returns to Step 1, Step 1 "Назад" -> Category, Category "Назад" -> Main Menu
-      await tester.tap(find.text('Назад'));
+      final backToStep1 = find.text('Назад');
+      await tester.ensureVisible(backToStep1);
+      await tester.pumpAndSettle();
+      await tester.tap(backToStep1);
       await tester.pumpAndSettle();
       expect(find.text('Выбор игрового поля'), findsOneWidget);
 
@@ -1108,6 +1116,175 @@ void main() {
       expect(hostVm.activeReactionFor('p_0'), isNull);
       hostVm.pauseTimersOnScreenDispose();
       guestVm.pauseTimersOnScreenDispose();
+    });
+
+    test(
+        '1.2 Quick modes (fastStart, roundLimit) and House Rules (noRentInJail, freeParkingJackpot, doubleStartLandingBonus)',
+        () async {
+      final vm = GameViewModel(
+        enableAnimations: false,
+        enableTurnOrderRollOff: false,
+        random: Random(12),
+      );
+      addTearDown(vm.dispose);
+
+      await vm.startNewGame(
+        const <PlayerConfig>[
+          PlayerConfig(
+            name: 'Игрок 1',
+            isBot: false,
+            colorValue: 0xFFE53935,
+            token: TokenKind.car,
+          ),
+          PlayerConfig(
+            name: 'Игрок 2',
+            isBot: false,
+            colorValue: 0xFF1E88E5,
+            token: TokenKind.boat,
+          ),
+        ],
+        rulesConfig: const GameRulesConfig(
+          quickMode: QuickGameMode.fastStart,
+          startingCash: 2000,
+          noRentInJail: true,
+          freeParkingJackpot: true,
+          doubleStartLandingBonus: true,
+        ),
+      );
+
+      // Fast start dealt 2 properties to each player
+      expect(vm.ownedPropertiesOf('p_0').length, equals(2));
+      expect(vm.ownedPropertiesOf('p_1').length, equals(2));
+      expect(vm.players.first.cash, lessThan(2000));
+
+      // Free parking jackpot collects tax on tile 4
+      await vm.rollDiceAndMove(forcedDie1: 2, forcedDie2: 2); // 0 -> 4 (Tax)
+      expect(vm.freeParkingPot, equals(vm.tiles[4].taxAmount));
+
+      // Round limit ends game when round completes
+      final vmRound = GameViewModel(
+        enableAnimations: false,
+        enableTurnOrderRollOff: false,
+      );
+      addTearDown(vmRound.dispose);
+      await vmRound.startNewGame(
+        const <PlayerConfig>[
+          PlayerConfig(
+            name: 'Игрок 1',
+            isBot: false,
+            colorValue: 0xFFE53935,
+            token: TokenKind.car,
+          ),
+          PlayerConfig(
+            name: 'Игрок 2',
+            isBot: false,
+            colorValue: 0xFF1E88E5,
+            token: TokenKind.boat,
+          ),
+        ],
+        rulesConfig: const GameRulesConfig(
+          quickMode: QuickGameMode.roundLimit,
+          roundLimit: 1,
+        ),
+      );
+      await vmRound.rollDiceAndMove(forcedDie1: 1, forcedDie2: 2);
+      vmRound.buyCurrentProperty();
+      vmRound.endTurn();
+      await vmRound.rollDiceAndMove(forcedDie1: 1, forcedDie2: 2);
+      vmRound.endTurn();
+      expect(vmRound.phase, equals(TurnPhase.gameOver));
+      expect(vmRound.winner, isNotNull);
+    });
+
+    test(
+        'SettingsService & CustomBoardService isolate data per userId and export/import JSON',
+        () async {
+      final settings = SettingsService();
+      final boards = CustomBoardService();
+      addTearDown(() {
+        settings.dispose();
+        boards.dispose();
+      });
+
+      await settings.initialize(userId: 'usr_a');
+      await boards.initialize(userId: 'usr_a');
+      await settings.recordCompletedMatch(didWin: true, finalNetWorth: 2400);
+      await boards.saveBoard(
+        const CustomBoardMap(
+          id: 'board_a',
+          cityTitle: 'Город А',
+          regionSubtitle: 'Тест',
+        ),
+      );
+
+      // Switch to user B -> clean slate
+      await settings.setActiveUserId('usr_b', fallbackNickname: 'Юзер Б');
+      await boards.setActiveUserId('usr_b');
+      expect(settings.matchesPlayed, equals(0));
+      expect(boards.boards, isEmpty);
+
+      // Switch back to user A -> data preserved, export and import into user B
+      await settings.setActiveUserId('usr_a');
+      await boards.setActiveUserId('usr_a');
+      final exportedProfile = settings.exportProfilePayload();
+      final exportedBoards = boards.exportBoardsJson();
+
+      await settings.setActiveUserId('usr_b');
+      await boards.setActiveUserId('usr_b');
+      await settings.importProfilePayload(exportedProfile);
+      final count = await boards.importBoardsJson(exportedBoards);
+      expect(count, equals(1));
+      expect(settings.matchesWon, equals(1));
+      expect(settings.highestNetWorth, equals(2400));
+      expect(boards.boards.single.cityTitle, equals('Город А'));
+    });
+
+    testWidgets(
+        'Beginner hint banner displays on turn 1 and dismisses cleanly',
+        (tester) async {
+      final vm = GameViewModel(
+        enableAnimations: false,
+        enableTurnOrderRollOff: false,
+      );
+      final settings = SettingsService();
+      await settings.initialize();
+      addTearDown(() {
+        vm.dispose();
+        settings.dispose();
+      });
+
+      await vm.startNewGame(
+        const <PlayerConfig>[
+          PlayerConfig(
+            name: 'Игрок 1',
+            isBot: false,
+            colorValue: 0xFFE53935,
+            token: TokenKind.car,
+          ),
+          PlayerConfig(
+            name: 'Бот',
+            isBot: true,
+            colorValue: 0xFF1E88E5,
+            token: TokenKind.boat,
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(
+        RussianMillionaireApp(
+          viewModel: vm,
+          settingsService: settings,
+          enableAuthGate: false,
+        ),
+      );
+      await tester.pump();
+
+      expect(find.textContaining('Совет: соберите весь цветной квартал'),
+          findsOneWidget);
+      await tester.tap(find.byIcon(Icons.close_rounded).last);
+      await tester.pump();
+      expect(find.textContaining('Совет: соберите весь цветной квартал'),
+          findsNothing);
     });
   });
 }
