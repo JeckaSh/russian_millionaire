@@ -35,6 +35,7 @@ class _EditableParticipantSlot {
   final TextEditingController controller;
   bool isBot;
   TokenKind token;
+  BotDifficulty difficulty = BotDifficulty.normal;
 
   void dispose() => controller.dispose();
 }
@@ -87,6 +88,7 @@ class _SetupLobbyViewState extends State<SetupLobbyView> {
   int _singlePlayerBotCount = 3;
   late final List<TextEditingController> _singleBotControllers;
   late final List<TokenKind> _singleBotTokens;
+  late final List<BotDifficulty> _singleBotDifficulties;
 
   // Pass-and-play ("На одном устройстве") state: 2..6 arbitrary human/bot slots
   final List<_EditableParticipantSlot> _deviceSlots =
@@ -119,6 +121,10 @@ class _SetupLobbyViewState extends State<SetupLobbyView> {
     _singleBotTokens = List<TokenKind>.generate(
       5,
       (i) => otherTokens[i % otherTokens.length],
+    );
+    _singleBotDifficulties = List<BotDifficulty>.filled(
+      5,
+      BotDifficulty.normal,
     );
 
     // Default 2 real players on one device
@@ -250,6 +256,7 @@ class _SetupLobbyViewState extends State<SetupLobbyView> {
             isBot: true,
             colorValue: _palette[(i + 1) % _palette.length],
             token: _singleBotTokens[i],
+            difficulty: _singleBotDifficulties[i],
           ),
       ];
     } else {
@@ -275,6 +282,7 @@ class _SetupLobbyViewState extends State<SetupLobbyView> {
             isBot: slot.isBot,
             colorValue: _palette[i % _palette.length],
             token: slot.token,
+            difficulty: slot.difficulty,
           );
         },
       );
@@ -737,6 +745,9 @@ class _SetupLobbyViewState extends State<SetupLobbyView> {
             token: _singleBotTokens[i],
             onTokenSelected: (tk) => setState(() => _singleBotTokens[i] = tk),
             hintText: 'Имя бота',
+            difficulty: _singleBotDifficulties[i],
+            onDifficultyChanged: (diff) =>
+                setState(() => _singleBotDifficulties[i] = diff),
             roleBadge: const _RoleBadge(
               isBot: true,
               lockedLabel: 'ИИ-бот',
@@ -794,6 +805,11 @@ class _SetupLobbyViewState extends State<SetupLobbyView> {
             onTokenSelected: (tk) =>
                 setState(() => _deviceSlots[i].token = tk),
             hintText: _deviceSlots[i].isBot ? 'Имя бота' : 'Игрок ${i + 1}',
+            difficulty:
+                _deviceSlots[i].isBot ? _deviceSlots[i].difficulty : null,
+            onDifficultyChanged: _deviceSlots[i].isBot
+                ? (diff) => setState(() => _deviceSlots[i].difficulty = diff)
+                : null,
             roleBadge: _RoleBadge(
               isBot: _deviceSlots[i].isBot,
               onToggle: () => _toggleDeviceSlotRole(i),
@@ -912,6 +928,8 @@ class _SetupLobbyViewState extends State<SetupLobbyView> {
     required ValueChanged<TokenKind> onTokenSelected,
     required String hintText,
     required Widget roleBadge,
+    BotDifficulty? difficulty,
+    ValueChanged<BotDifficulty>? onDifficultyChanged,
     VoidCallback? onRemove,
   }) {
     return Container(
@@ -1010,6 +1028,55 @@ class _SetupLobbyViewState extends State<SetupLobbyView> {
               ],
             ),
           ),
+          if (difficulty != null && onDifficultyChanged != null) ...<Widget>[
+            const SizedBox(width: 6),
+            PopupMenuButton<BotDifficulty>(
+              tooltip: 'Сложность ИИ',
+              onSelected: onDifficultyChanged,
+              itemBuilder: (context) => BotDifficulty.values
+                  .map(
+                    (d) => PopupMenuItem<BotDifficulty>(
+                      value: d,
+                      child: Text(
+                        d.label,
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  )
+                  .toList(),
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                decoration: BoxDecoration(
+                  color: AppTheme.surfaceCard,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: Colors.white12),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Text(
+                      difficulty.label,
+                      style: const TextStyle(
+                        fontSize: 10.8,
+                        fontWeight: FontWeight.w700,
+                        color: AppTheme.goldLight,
+                      ),
+                    ),
+                    const SizedBox(width: 2),
+                    const Icon(
+                      Icons.expand_more_rounded,
+                      size: 13,
+                      color: AppTheme.goldLight,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
           const SizedBox(width: 6),
           roleBadge,
           if (onRemove != null) ...<Widget>[

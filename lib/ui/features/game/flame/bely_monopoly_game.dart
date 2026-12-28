@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import '../../../../data/services/settings_service.dart';
 import '../view_models/game_view_model.dart';
 import 'board_layout_geometry.dart';
+import 'board_vfx_component.dart';
 import 'dice_pair_component.dart';
 import 'monopoly_board_component.dart';
 import 'player_token_component.dart';
@@ -68,7 +69,7 @@ class BelyMonopolyGame extends FlameGame
   Vector2 _preCinematicTarget = Vector2.all(BoardLayoutGeometry.boardSize / 2);
 
   @override
-  Color backgroundColor() => const Color(0xFF0B1320);
+  Color backgroundColor() => const Color(0x00000000);
 
   @override
   Future<void> onLoad() async {
@@ -77,6 +78,7 @@ class BelyMonopolyGame extends FlameGame
     _diceComponent = DicePairComponent(viewModel: viewModel);
 
     await _boardWorld.add(MonopolyBoardComponent(viewModel: viewModel));
+    await _boardWorld.add(BoardVfxComponent(viewModel: viewModel));
     await _boardWorld.add(_diceComponent);
 
     _boardCamera = CameraComponent(world: _boardWorld)

@@ -20,10 +20,12 @@ class LobbySlot {
     required this.colorValue,
     required this.token,
     this.peerId,
+    this.difficulty = BotDifficulty.normal,
   });
 
   factory LobbySlot.fromJson(Map<String, dynamic> json) {
     final tokenIdx = (json['token'] as int?) ?? 0;
+    final diffIdx = (json['difficulty'] as int?) ?? BotDifficulty.normal.index;
     return LobbySlot(
       slotId: json['slotId'] as String,
       peerId: json['peerId'] as String?,
@@ -32,6 +34,8 @@ class LobbySlot {
       isHost: (json['isHost'] as bool?) ?? false,
       colorValue: json['colorValue'] as int,
       token: TokenKind.values[tokenIdx.clamp(0, TokenKind.values.length - 1)],
+      difficulty: BotDifficulty
+          .values[diffIdx.clamp(0, BotDifficulty.values.length - 1)],
     );
   }
 
@@ -42,6 +46,7 @@ class LobbySlot {
   final bool isHost;
   final int colorValue;
   final TokenKind token;
+  final BotDifficulty difficulty;
 
   Color get color => Color(colorValue);
 
@@ -50,6 +55,7 @@ class LobbySlot {
     bool? isBot,
     int? colorValue,
     TokenKind? token,
+    BotDifficulty? difficulty,
   }) {
     return LobbySlot(
       slotId: slotId,
@@ -59,6 +65,7 @@ class LobbySlot {
       isHost: isHost,
       colorValue: colorValue ?? this.colorValue,
       token: token ?? this.token,
+      difficulty: difficulty ?? this.difficulty,
     );
   }
 
@@ -70,6 +77,7 @@ class LobbySlot {
         'isHost': isHost,
         'colorValue': colorValue,
         'token': token.index,
+        'difficulty': difficulty.index,
       };
 }
 

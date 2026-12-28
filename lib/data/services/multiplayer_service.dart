@@ -651,6 +651,17 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
     _safeNotify();
   }
 
+  void updateBotDifficulty(String slotId, BotDifficulty difficulty) {
+    if (!_isHost || _status != MultiplayerStatus.inLobby) return;
+    final idx = _slots.indexWhere((s) => s.slotId == slotId && s.isBot);
+    if (idx == -1) return;
+    _slots = List<LobbySlot>.of(_slots)
+      ..[idx] = _slots[idx].copyWith(difficulty: difficulty);
+    _broadcastLobbyState();
+    _persistActiveSession();
+    _safeNotify();
+  }
+
   void updateMyToken(TokenKind token) {
     if (_status != MultiplayerStatus.inLobby) return;
     if (_isHost) {
@@ -712,6 +723,7 @@ class MultiplayerService extends ChangeNotifier with WidgetsBindingObserver {
           isBot: slot.isBot,
           colorValue: slot.colorValue,
           token: slot.token,
+          difficulty: slot.difficulty,
         ),
       );
     }

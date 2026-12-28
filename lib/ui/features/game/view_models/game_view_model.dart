@@ -12,6 +12,7 @@ import '../../../../domain/models/custom_board_map.dart';
 import '../../../../domain/models/event_card.dart';
 import '../../../../domain/models/game_board_map.dart';
 import '../../../../domain/models/game_rules_config.dart';
+import '../../../../domain/models/action_card.dart';
 import '../../../../domain/models/match_analytics_models.dart';
 import '../../../../domain/models/multiplayer_models.dart';
 import '../../../../domain/models/player.dart';
@@ -22,6 +23,7 @@ enum TurnPhase {
   setup,
   waitingForRoll,
   rolling,
+  choosingBusMove,
   moving,
   awaitingBuyDecision,
   auction,
@@ -114,6 +116,13 @@ class GameViewModel extends ChangeNotifier {
   int get die2 => _die2;
   int get diceTotal => _die1 + _die2;
   bool get isDoubles => _die1 == _die2;
+
+  SpeedDieFace? _speedDieFace;
+  SpeedDieFace? get speedDieFace => _speedDieFace;
+  bool _pendingTycoonRush = false;
+
+  bool get speedDieActiveForCurrentPlayer =>
+      _rulesConfig.speedDieEnabled && (currentPlayer?.hasPassedGoOnce ?? false);
 
   int _consecutiveDoubles = 0;
   int get consecutiveDoubles => _consecutiveDoubles;
@@ -469,6 +478,7 @@ class GameViewModel extends ChangeNotifier {
         if (st == null || st.isRolling || st.isComplete) return null;
         candidate = activeRollOffPlayer;
       case TurnPhase.waitingForRoll:
+      case TurnPhase.choosingBusMove:
       case TurnPhase.awaitingBuyDecision:
       case TurnPhase.showingEventCard:
       case TurnPhase.resolvingDebt:
@@ -725,8 +735,10 @@ class GameViewModel extends ChangeNotifier {
           isBot: configs[i].isBot,
           colorValue: configs[i].colorValue,
           token: configs[i].token,
+          difficulty: configs[i].difficulty,
           cash: rulesConfig.startingCash,
           position: 0,
+          actionCards: _dealInitialActionCards(rulesConfig),
         ),
     ];
 
@@ -752,6 +764,8 @@ class GameViewModel extends ChangeNotifier {
     _currentPlayerIndex = 0;
     _die1 = 1;
     _die2 = 1;
+    _speedDieFace = null;
+    _pendingTycoonRush = false;
     _consecutiveDoubles = 0;
     _extraRollGranted = false;
     _activeEventCard = null;
@@ -922,6 +936,7 @@ class GameViewModel extends ChangeNotifier {
       final restoredPhase = TurnPhase
           .values[savedPhaseIndex.clamp(0, TurnPhase.values.length - 1)];
       _phase = (restoredPhase == TurnPhase.rolling ||
+              restoredPhase == TurnPhase.choosingBusMove ||
               restoredPhase == TurnPhase.moving ||
               restoredPhase == TurnPhase.auction ||
               restoredPhase == TurnPhase.awaitingTradeResponse ||
@@ -1025,8 +1040,10 @@ class GameViewModel extends ChangeNotifier {
           isBot: configs[i].isBot,
           colorValue: configs[i].colorValue,
           token: configs[i].token,
+          difficulty: configs[i].difficulty,
           cash: rulesConfig.startingCash,
           position: 0,
+          actionCards: _dealInitialActionCards(rulesConfig),
         ),
     ];
 
@@ -1052,6 +1069,8 @@ class GameViewModel extends ChangeNotifier {
     _currentPlayerIndex = 0;
     _die1 = 1;
     _die2 = 1;
+    _speedDieFace = null;
+    _pendingTycoonRush = false;
     _consecutiveDoubles = 0;
     _extraRollGranted = false;
     _activeEventCard = null;
@@ -1563,6 +1582,8 @@ class GameViewModel extends ChangeNotifier {
       'banner': _latestBanner?.toJson(),
       'cameraFocus': _latestCameraFocus?.toJson(),
       'rulesConfig': _rulesConfig.toJson(),
+      'speedDieFace': _speedDieFace?.index,
+      'pendingTycoonRush': _pendingTycoonRush,
       'freeParkingPot': _freeParkingPot,
       'reactions': _activeReactions.values.map((r) => r.toJson()).toList(),
       'pendingCreditorId': _pendingCreditorId,
@@ -1726,6 +1747,13 @@ class GameViewModel extends ChangeNotifier {
     _rulesConfig = rawRules != null
         ? GameRulesConfig.fromJson(rawRules)
         : const GameRulesConfig();
+    final speedIdx = snapshot['speedDieFace'] as int?;
+    _speedDieFace = (speedIdx != null &&
+            speedIdx >= 0 &&
+            speedIdx < SpeedDieFace.values.length)
+        ? SpeedDieFace.values[speedIdx]
+        : null;
+    _pendingTycoonRush = (snapshot['pendingTycoonRush'] as bool?) ?? false;
     _freeParkingPot = (snapshot['freeParkingPot'] as int?) ?? 0;
 
     final rawReactions =
@@ -1918,6 +1946,16 @@ class GameViewModel extends ChangeNotifier {
     switch (action.type) {
       case 'roll':
         await rollDiceAndMove();
+      case 'choose_bus':
+        if (action.amount != null) {
+          await chooseBusMove(action.amount!);
+        }
+      case 'play_action_card':
+        if (action.amount != null &&
+            action.amount! >= 0 &&
+            action.amount! < ActionCardKind.values.length) {
+          await playActionCard(ActionCardKind.values[action.amount!]);
+        }
       case 'buy':
         buyCurrentProperty();
       case 'skip_buy':
@@ -2183,19 +2221,29 @@ class GameViewModel extends ChangeNotifier {
     if (state.ownerId != actorId || state.isMortgaged || state.level >= 5) {
       return false;
     }
-    if (actor.cash < tile.houseCost) return false;
+    final buildCost = actor.buildDiscountActive
+        ? (tile.houseCost ~/ 2)
+        : tile.houseCost;
+    if (actor.cash < buildCost) return false;
     if (state.level < 4 && availableCityBranches <= 0) return false;
     if (state.level == 4 && availableCityCenters <= 0) return false;
 
     final group = tile.group!;
-    if (!ownsFullDistrict(actorId, group) || !districtHasNoMortgages(group)) {
-      return false;
+    if (!_rulesConfig.buildWithoutMonopoly) {
+      if (!ownsFullDistrict(actorId, group) || !districtHasNoMortgages(group)) {
+        return false;
+      }
+      final groupStates = _tilesInGroup(group)
+          .map((t) => propertyStateOf(t.index).level);
+      final minLevel = groupStates.reduce(min);
+      return state.level <= minLevel;
+    } else {
+      final ownedGroupLevels = _tilesInGroup(group)
+          .where((t) => propertyStateOf(t.index).ownerId == actorId)
+          .map((t) => propertyStateOf(t.index).level);
+      final minLevel = ownedGroupLevels.reduce(min);
+      return state.level <= minLevel;
     }
-
-    final groupStates = _tilesInGroup(group)
-        .map((t) => propertyStateOf(t.index).level);
-    final minLevel = groupStates.reduce(min);
-    return state.level <= minLevel;
   }
 
   bool canSellBuildingOn(int tileIndex, [String? forPlayerId]) {
@@ -2255,7 +2303,13 @@ class GameViewModel extends ChangeNotifier {
     final tile = tiles[tileIndex];
     final state = propertyStateOf(tileIndex);
     final nextLevel = state.level + 1;
-    final updatedActor = actor.copyWith(cash: actor.cash - tile.houseCost);
+    final buildCost = actor.buildDiscountActive
+        ? (tile.houseCost ~/ 2)
+        : tile.houseCost;
+    final updatedActor = actor.copyWith(
+      cash: actor.cash - buildCost,
+      buildDiscountActive: false,
+    );
 
     _updatePlayer(updatedActor);
     _properties[tileIndex] = state.copyWith(level: nextLevel);
@@ -2274,11 +2328,12 @@ class GameViewModel extends ChangeNotifier {
       title: 'Открытие: $label на «${tile.shortName}»',
       details:
           'Квартал «${tile.group?.title ?? ""}». Теперь аренда на «${tile.name}» выросла до $newRent млн.',
-      amountBadge: '-${tile.houseCost} млн',
+      amountBadge: '-$buildCost млн',
       isPositiveAmount: false,
       balanceAfter: updatedActor.cash,
       tileIndex: tileIndex,
     );
+    _checkSpecialGoalVictory();
     _persistState();
     _safeNotify();
     return true;
@@ -2487,6 +2542,8 @@ class GameViewModel extends ChangeNotifier {
 
     _phase = TurnPhase.rolling;
     _extraRollGranted = false;
+    _speedDieFace = null;
+    _pendingTycoonRush = false;
     _safeNotify();
 
     if (enableAnimations) {
@@ -2501,6 +2558,17 @@ class GameViewModel extends ChangeNotifier {
 
     _die1 = forcedDie1 ?? (_random.nextInt(6) + 1);
     _die2 = forcedDie2 ?? (_random.nextInt(6) + 1);
+    if (_rulesConfig.speedDieEnabled && actor.hasPassedGoOnce && !actor.inJail) {
+      const speedFaces = <SpeedDieFace>[
+        SpeedDieFace.one,
+        SpeedDieFace.three,
+        SpeedDieFace.bus,
+        SpeedDieFace.bus,
+        SpeedDieFace.tycoon,
+        SpeedDieFace.tycoon,
+      ];
+      _speedDieFace = speedFaces[_random.nextInt(speedFaces.length)];
+    }
     _safeNotify();
 
     if (enableAnimations) {
@@ -2514,18 +2582,50 @@ class GameViewModel extends ChangeNotifier {
       return;
     }
 
-    final startTile = tiles[actor.position];
-    final targetIndex = (actor.position + diceTotal) % 40;
+    if (_rulesConfig.snakeEyesBonus && _die1 == 1 && _die2 == 1) {
+      final rewarded = currentPlayer!.copyWith(cash: currentPlayer!.cash + 500);
+      _updatePlayer(rewarded);
+      _emitBanner(
+        tag: 'ЗМЕИНЫЕ ГЛАЗА 1:1',
+        title: '${rewarded.name} получает +500 млн!',
+        subtitle: 'Редкий дубль единиц по домашнему правилу',
+        tone: ConsoleBannerTone.deal,
+      );
+      _recordEvent(
+        actor: rewarded,
+        category: ChronicleCategory.tax,
+        title: 'Змеиные глаза (1:1): бонус +500 млн',
+        details: 'Домашнее правило принесло +500 млн за дубль единиц.',
+        amountBadge: '+500 млн',
+        isPositiveAmount: true,
+        balanceAfter: rewarded.cash,
+        tileIndex: rewarded.position,
+      );
+    }
+
+    final liveActor = currentPlayer!;
+    var moveStepsCount = diceTotal;
+    if (_speedDieFace == SpeedDieFace.one) {
+      moveStepsCount += 1;
+    } else if (_speedDieFace == SpeedDieFace.three) {
+      moveStepsCount += 3;
+    } else if (_speedDieFace == SpeedDieFace.tycoon) {
+      _pendingTycoonRush = true;
+    }
+
+    final startTile = tiles[liveActor.position];
+    final targetIndex = (liveActor.position + moveStepsCount) % 40;
     final targetTile = tiles[targetIndex];
 
     if (isDoubles) {
       _consecutiveDoubles++;
       if (_consecutiveDoubles >= 3) {
-        _sendToJail(actor);
+        _pendingTycoonRush = false;
+        _sendToJail(liveActor);
         _emitBanner(
           tag: 'ПАТРУЛЬ ДПС',
           title: '3 дубля подряд!',
-          subtitle: '${actor.name} отправляется в Отдел полиции',
+          subtitle: '${liveActor.name} отправляется в Отдел полиции',
           tone: ConsoleBannerTone.alert,
         );
         _recordEvent(
@@ -2543,31 +2643,116 @@ class GameViewModel extends ChangeNotifier {
       _extraRollGranted = true;
       _emitBanner(
         tag: 'ДУБЛЬ $_die1:$_die2',
-        title: 'Повторный ход для ${actor.name}!',
+        title: 'Повторный ход для ${liveActor.name}!',
         subtitle: 'Переход на «${targetTile.shortName}»',
         tone: ConsoleBannerTone.info,
       );
       _recordEvent(
-        actor: actor,
+        actor: liveActor,
         category: ChronicleCategory.move,
-        title: 'Дубль $_die1:$_die2 ($diceTotal) → «${targetTile.shortName}»',
+        title: 'Дубль $_die1:$_die2 ($moveStepsCount) → «${targetTile.shortName}»',
         details:
-            'Бросок $_die1 + $_die2 = $diceTotal. Переход с «${startTile.shortName}» на «${targetTile.name}». За дубль положен повторный бросок!',
+            'Бросок $_die1 + $_die2${_speedDieFace != null ? ' (${_speedDieFace!.label})' : ''} = $moveStepsCount. Переход с «${startTile.shortName}» на «${targetTile.name}». За дубль положен повторный бросок!',
         tileIndex: targetIndex,
       );
     } else {
       _consecutiveDoubles = 0;
-      _recordEvent(
-        actor: actor,
-        category: ChronicleCategory.move,
-        title: 'Бросок $_die1 + $_die2 = $diceTotal → «${targetTile.shortName}»',
-        details:
-            'Перемещение на $diceTotal ${_pluralCells(diceTotal)}: «${startTile.shortName}» → «${targetTile.name}».',
-        tileIndex: targetIndex,
-      );
+      if (_speedDieFace != SpeedDieFace.bus) {
+        _recordEvent(
+          actor: liveActor,
+          category: ChronicleCategory.move,
+          title:
+              'Бросок $_die1 + $_die2${_speedDieFace != null ? ' (+${_speedDieFace!.label})' : ''} = $moveStepsCount → «${targetTile.shortName}»',
+          details:
+              'Перемещение на $moveStepsCount ${_pluralCells(moveStepsCount)}: «${startTile.shortName}» → «${targetTile.name}».',
+          tileIndex: targetIndex,
+        );
+      }
     }
 
-    await _moveSteps(diceTotal, gen);
+    if (_speedDieFace == SpeedDieFace.bus) {
+      if (liveActor.isBot) {
+        final chosen = _chooseBotBusMove(liveActor);
+        _recordEvent(
+          actor: liveActor,
+          category: ChronicleCategory.move,
+          title: 'Автобус: ${liveActor.name} выбирает ход на $chosen кл.',
+          details:
+              'Грань «Автобус» на скоростном кубике: выбран шаг $chosen из ($_die1, $_die2, $diceTotal).',
+          tileIndex: (liveActor.position + chosen) % 40,
+        );
+        await _moveSteps(chosen, gen);
+      } else {
+        _phase = TurnPhase.choosingBusMove;
+        _emitBanner(
+          tag: 'АВТОБУС',
+          title: 'Выберите дистанцию хода',
+          subtitle: 'Можно пойти на $_die1, $_die2 или сумму $diceTotal кл.',
+          tone: ConsoleBannerTone.info,
+        );
+        _persistState();
+        _safeNotify();
+      }
+      return;
+    }
+
+    await _moveSteps(moveStepsCount, gen);
+  }
+
+  Future<void> chooseBusMove(int steps) async {
+    if (_isMultiplayer && !_isMultiplayerHost) {
+      if (!canControlCurrentTurn) return;
+      _onSendRemoteAction?.call(
+        RemotePlayerAction(type: 'choose_bus', amount: steps),
+      );
+      return;
+    }
+    final actor = currentPlayer;
+    if (actor == null || _phase != TurnPhase.choosingBusMove) return;
+    if (steps != _die1 && steps != _die2 && steps != diceTotal) return;
+    final dest = tiles[(actor.position + steps) % 40];
+    _recordEvent(
+      actor: actor,
+      category: ChronicleCategory.move,
+      title: 'Автобус: ход на $steps → «${dest.shortName}»',
+      details:
+          'Выбрано перемещение на $steps ${_pluralCells(steps)} по грани «Автобус».',
+      tileIndex: dest.index,
+    );
+    await _moveSteps(steps, _sessionGeneration);
+  }
+
+  int _chooseBotBusMove(Player bot) {
+    final candidates = <int>{_die1, _die2, diceTotal}.toList(growable: false);
+    if (bot.difficulty == BotDifficulty.veryEasy) {
+      return diceTotal;
+    }
+    var bestSteps = diceTotal;
+    var bestScore = -100000;
+    for (final steps in candidates) {
+      final idx = (bot.position + steps) % 40;
+      final tile = tiles[idx];
+      var score = steps;
+      if (tile.type == TileType.goToJail) {
+        score -= 500;
+      } else if (tile.isPurchasable) {
+        final st = propertyStateOf(idx);
+        if (st.ownerId == null) {
+          score += bot.cash >= tile.price ? 220 : 20;
+        } else if (st.ownerId != bot.id && !st.isMortgaged) {
+          score -= calculateRent(idx) * 2;
+        } else if (st.ownerId == bot.id) {
+          score += 40;
+        }
+      } else if (tile.type == TileType.tax) {
+        score -= tile.taxAmount;
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        bestSteps = steps;
+      }
+    }
+    return bestSteps;
   }
 
   Future<void> _handleJailRoll(Player actor, int gen) async {
@@ -2651,7 +2836,10 @@ class GameViewModel extends ChangeNotifier {
       final nextPos = (prevPos + direction + 40) % 40;
       var updated = actor.copyWith(position: nextPos);
       if (direction > 0 && nextPos == 0) {
-        updated = updated.copyWith(cash: updated.cash + 200);
+        updated = updated.copyWith(
+          cash: updated.cash + 200,
+          hasPassedGoOnce: true,
+        );
         _emitBanner(
           tag: 'СТАРТ +200 млн',
           title: '${updated.name} завершил круг!',
@@ -2869,6 +3057,10 @@ class GameViewModel extends ChangeNotifier {
         if (prop.ownerId == null) {
           _phase = TurnPhase.awaitingBuyDecision;
           _safeNotify();
+          if (_rulesConfig.alwaysAuction) {
+            skipBuyingProperty();
+            return;
+          }
           if (actor.isBot) {
             if (enableAnimations) {
               await Future<void>.delayed(const Duration(milliseconds: 850));
@@ -2897,6 +3089,25 @@ class GameViewModel extends ChangeNotifier {
             details:
                 'Объект принадлежит участнику ${owner?.name ?? ""}, но находится в залоге, поэтому плата не взимается.',
             balanceAfter: actor.cash,
+            tileIndex: tile.index,
+          );
+          _finishPostLandingPhase();
+        } else if (actor.rentShieldActive) {
+          final owner = playerById(prop.ownerId);
+          _updatePlayer(actor.copyWith(rentShieldActive: false));
+          _emitBanner(
+            tag: 'ЮРИДИЧЕСКИЙ ЩИТ',
+            title: '${actor.name} освобождён от ренты!',
+            subtitle: 'Карта действия защитила от оплаты «${tile.shortName}»',
+            tone: ConsoleBannerTone.deal,
+          );
+          _recordEvent(
+            actor: currentPlayer!,
+            category: ChronicleCategory.rent,
+            title: 'Юридический щит: рента 0 млн (${owner?.name ?? ""})',
+            details:
+                'Использована защита от оплаты аренды за «${tile.shortName}».',
+            balanceAfter: currentPlayer!.cash,
             tileIndex: tile.index,
           );
           _finishPostLandingPhase();
@@ -3474,7 +3685,27 @@ class GameViewModel extends ChangeNotifier {
   }
 
   int _computeBotMaxAuctionBid(Player bot, BoardTile tile) {
-    var valuation = (tile.price * 0.92).round();
+    var diffMultiplier = 1.0;
+    var blockMultiplier = 1.22;
+    var monoMultiplier = 1.45;
+    switch (bot.difficulty) {
+      case BotDifficulty.veryEasy:
+        diffMultiplier = 0.72;
+        blockMultiplier = 0.90;
+        monoMultiplier = 1.15;
+      case BotDifficulty.easy:
+        diffMultiplier = 0.86;
+        blockMultiplier = 1.05;
+        monoMultiplier = 1.28;
+      case BotDifficulty.normal:
+        break;
+      case BotDifficulty.hard:
+        diffMultiplier = 1.12;
+        blockMultiplier = 1.38;
+        monoMultiplier = 1.62;
+    }
+
+    var valuation = (tile.price * 0.92 * diffMultiplier).round();
 
     if (tile.group != null) {
       final groupTiles = _tilesInGroup(tile.group!);
@@ -3491,11 +3722,11 @@ class GameViewModel extends ChangeNotifier {
       });
 
       if (completesMine) {
-        valuation = (tile.price * 1.45).round();
+        valuation = (tile.price * monoMultiplier).round();
       } else if (blocksOpponent) {
-        valuation = (tile.price * 1.22).round();
+        valuation = (tile.price * blockMultiplier).round();
       } else if (myCount > 0) {
-        valuation = (tile.price * 1.05).round();
+        valuation = (tile.price * 1.05 * diffMultiplier).round();
       }
     } else if (tile.type == TileType.transport) {
       final ownedTransports = tiles
@@ -3505,10 +3736,18 @@ class GameViewModel extends ChangeNotifier {
                 propertyStateOf(t.index).ownerId == bot.id,
           )
           .length;
-      valuation = (tile.price * (0.85 + ownedTransports * 0.22)).round();
+      valuation =
+          (tile.price * (0.85 + ownedTransports * 0.22) * diffMultiplier)
+              .round();
     }
 
-    final safetyReserve = valuation > tile.price ? 30 : 75;
+    final baseReserve = switch (bot.difficulty) {
+      BotDifficulty.veryEasy => 150,
+      BotDifficulty.easy => 100,
+      BotDifficulty.normal => 75,
+      BotDifficulty.hard => 40,
+    };
+    final safetyReserve = valuation > tile.price ? min(30, baseReserve) : baseReserve;
     final affordableCap = max(0, bot.cash - safetyReserve);
     return min(valuation, affordableCap);
   }
@@ -3849,6 +4088,10 @@ class GameViewModel extends ChangeNotifier {
       balanceAfter: updatedProposer.cash,
     );
 
+    if (_checkSpecialGoalVictory()) {
+      return;
+    }
+
     if (pendingMortgages.isNotEmpty) {
       _startPendingMortgageTransfers(
         pendingMortgages,
@@ -4064,7 +4307,13 @@ class GameViewModel extends ChangeNotifier {
     }
 
     final netScore = valueReceived - valueGiven;
-    if (netScore >= -5) {
+    final minAcceptedScore = switch (bot.difficulty) {
+      BotDifficulty.veryEasy => -95,
+      BotDifficulty.easy => -40,
+      BotDifficulty.normal => -5,
+      BotDifficulty.hard => 25,
+    };
+    if (netScore >= minAcceptedScore) {
       return (accepted: true, reason: 'Выгодное сотрудничество!');
     }
 
@@ -4140,7 +4389,11 @@ class GameViewModel extends ChangeNotifier {
         final actualImmediate = amount + min<int>(0, updatedCash);
         if (actualImmediate > 0) {
           _updatePlayer(
-            creditor.copyWith(cash: creditor.cash + actualImmediate),
+            creditor.copyWith(
+              cash: creditor.cash + actualImmediate,
+              totalRentCollected:
+                  creditor.totalRentCollected + (rentTileIndex != null ? actualImmediate : 0),
+            ),
           );
           if (rentTileIndex != null) {
             _rentEarnedByTile[rentTileIndex] =
@@ -4681,6 +4934,49 @@ class GameViewModel extends ChangeNotifier {
     final actor = currentPlayer;
     if (actor == null) return;
 
+    if (_checkSpecialGoalVictory()) {
+      return;
+    }
+
+    if (_pendingTycoonRush &&
+        !actor.inJail &&
+        !actor.isBankrupt &&
+        _phase != TurnPhase.gameOver) {
+      _pendingTycoonRush = false;
+      final targetIdx = _findNextTycoonRushTarget(actor);
+      if (targetIdx != null) {
+        final targetTile = tiles[targetIdx];
+        _emitBanner(
+          tag: 'КУБИК МАГНАТА',
+          title: '${actor.name} устремляется вперёд!',
+          subtitle: 'Перелёт к объекту «${targetTile.shortName}»',
+          tone: ConsoleBannerTone.info,
+        );
+        _recordEvent(
+          actor: actor,
+          category: ChronicleCategory.move,
+          title: 'Скоростной кубик (Магнат) → «${targetTile.shortName}»',
+          details:
+              'Грань «Магнат» переносит игрока к следующему доступному или приносящему ренту участку.',
+          tileIndex: targetIdx,
+        );
+        final gen = _sessionGeneration;
+        Future<void>(() async {
+          if (enableAnimations) {
+            await Future<void>.delayed(const Duration(milliseconds: 350));
+          }
+          if (_isValidSession(gen)) {
+            await _moveDirectlyToTile(
+              targetIdx,
+              awardPassStart: true,
+              gen: gen,
+            );
+          }
+        });
+        return;
+      }
+    }
+
     if (_extraRollGranted && !actor.inJail && !actor.isBankrupt) {
       _extraRollGranted = false;
       _phase = TurnPhase.waitingForRoll;
@@ -4696,6 +4992,261 @@ class GameViewModel extends ChangeNotifier {
     if (actor.isBot) {
       _scheduleBotEndTurn();
     }
+  }
+
+  int? _findNextTycoonRushTarget(Player actor) {
+    for (var offset = 1; offset < 40; offset++) {
+      final idx = (actor.position + offset) % 40;
+      final tile = tiles[idx];
+      if (!tile.isPurchasable) continue;
+      if (propertyStateOf(idx).ownerId == null) {
+        return idx;
+      }
+    }
+    for (var offset = 1; offset < 40; offset++) {
+      final idx = (actor.position + offset) % 40;
+      final tile = tiles[idx];
+      if (!tile.isPurchasable) continue;
+      final st = propertyStateOf(idx);
+      if (st.ownerId != null && st.ownerId != actor.id && !st.isMortgaged) {
+        return idx;
+      }
+    }
+    return null;
+  }
+
+  List<ActionCardKind> _dealInitialActionCards(GameRulesConfig rulesConfig) {
+    if (!rulesConfig.actionCardsEnabled) return const <ActionCardKind>[];
+    final pool = List<ActionCardKind>.of(ActionCardKind.values)..shuffle(_random);
+    return pool.take(3).toList(growable: false);
+  }
+
+  Future<bool> playActionCard(ActionCardKind card) async {
+    if (_isMultiplayer && !_isMultiplayerHost) {
+      if (!canControlCurrentTurn) return false;
+      _onSendRemoteAction?.call(
+        RemotePlayerAction(type: 'play_action_card', amount: card.index),
+      );
+      return true;
+    }
+    final actor = currentPlayer;
+    if (actor == null ||
+        awaitingTurnHandoff ||
+        (_phase != TurnPhase.waitingForRoll &&
+            _phase != TurnPhase.readyToEndTurn)) {
+      return false;
+    }
+    final cardIdx = actor.actionCards.indexOf(card);
+    if (cardIdx == -1) return false;
+
+    final remaining = List<ActionCardKind>.of(actor.actionCards)
+      ..removeAt(cardIdx);
+    var updated = actor.copyWith(actionCards: remaining);
+
+    switch (card) {
+      case ActionCardKind.rentShield:
+        updated = updated.copyWith(rentShieldActive: true);
+        _updatePlayer(updated);
+        _emitBanner(
+          tag: 'КАРТА ДЕЙСТВИЯ',
+          title: '${updated.name}: Юридический щит!',
+          subtitle: 'Следующая оплата ренты сопернику составит 0 млн',
+          tone: ConsoleBannerTone.deal,
+        );
+        _recordEvent(
+          actor: updated,
+          category: ChronicleCategory.card,
+          title: 'Применена карта: ${card.title}',
+          details: card.description,
+          balanceAfter: updated.cash,
+        );
+        _persistState();
+        _safeNotify();
+        return true;
+
+      case ActionCardKind.buildDiscount:
+        updated = updated.copyWith(buildDiscountActive: true);
+        _updatePlayer(updated);
+        _emitBanner(
+          tag: 'КАРТА ДЕЙСТВИЯ',
+          title: '${updated.name}: Субсидия 50%!',
+          subtitle: 'Следующая постройка филиала или БЦ в 2 раза дешевле',
+          tone: ConsoleBannerTone.deal,
+        );
+        _recordEvent(
+          actor: updated,
+          category: ChronicleCategory.card,
+          title: 'Применена карта: ${card.title}',
+          details: card.description,
+          balanceAfter: updated.cash,
+        );
+        _persistState();
+        _safeNotify();
+        return true;
+
+      case ActionCardKind.auditLeader:
+        _updatePlayer(updated);
+        final opponents = _players
+            .where((p) => p.id != updated.id && !p.isBankrupt)
+            .toList()
+          ..sort(
+            (a, b) =>
+                calculateNetWorth(b.id).compareTo(calculateNetWorth(a.id)),
+          );
+        if (opponents.isNotEmpty) {
+          final leader = opponents.first;
+          final transfer = min(100, max(0, leader.cash));
+          _updatePlayer(leader.copyWith(cash: leader.cash - transfer));
+          _updatePlayer(updated.copyWith(cash: updated.cash + transfer));
+          _emitBanner(
+            tag: 'АУДИТ ЛИДЕРА',
+            title: '${leader.name} выплачивает $transfer млн!',
+            subtitle: 'В пользу игрока ${updated.name}',
+            tone: ConsoleBannerTone.deal,
+          );
+          _recordEvent(
+            actor: currentPlayer!,
+            category: ChronicleCategory.tax,
+            title: 'Аудит лидера: +$transfer млн от ${leader.name}',
+            details: card.description,
+            amountBadge: '+$transfer млн',
+            isPositiveAmount: true,
+            balanceAfter: currentPlayer!.cash,
+          );
+          _checkSpecialGoalVictory();
+        }
+        _persistState();
+        _safeNotify();
+        return true;
+
+      case ActionCardKind.sabotageVisit:
+        _updatePlayer(updated);
+        final opponents = _players
+            .where((p) => p.id != updated.id && !p.isBankrupt)
+            .toList()
+          ..sort(
+            (a, b) =>
+                calculateNetWorth(b.id).compareTo(calculateNetWorth(a.id)),
+          );
+        if (opponents.isNotEmpty) {
+          final target = opponents.first;
+          _updatePlayer(target.copyWith(position: 10));
+          _emitBanner(
+            tag: 'ПЕРЕХВАТ МАРШРУТА',
+            title: '${target.name} перенаправлен к Отделу полиции!',
+            subtitle: 'Просто визит — без задержания, но маршрут сбит',
+            tone: ConsoleBannerTone.alert,
+          );
+          _recordEvent(
+            actor: updated,
+            category: ChronicleCategory.card,
+            title: 'Перехват: ${target.name} → клетка Полиции',
+            details: card.description,
+            balanceAfter: updated.cash,
+            tileIndex: 10,
+          );
+        }
+        _persistState();
+        _safeNotify();
+        return true;
+
+      case ActionCardKind.dashBoost:
+        _updatePlayer(updated);
+        _recordEvent(
+          actor: updated,
+          category: ChronicleCategory.card,
+          title: 'Применена карта: ${card.title}',
+          details: card.description,
+          balanceAfter: updated.cash,
+        );
+        await _moveSteps(3, _sessionGeneration);
+        return true;
+
+      case ActionCardKind.teleportFree:
+        _updatePlayer(updated);
+        int? freeIdx;
+        for (var offset = 1; offset < 40; offset++) {
+          final idx = (updated.position + offset) % 40;
+          if (tiles[idx].isPurchasable && propertyStateOf(idx).ownerId == null) {
+            freeIdx = idx;
+            break;
+          }
+        }
+        _recordEvent(
+          actor: updated,
+          category: ChronicleCategory.card,
+          title: freeIdx != null
+              ? 'Экспресс-лот → «${tiles[freeIdx].shortName}»'
+              : 'Применена карта: ${card.title}',
+          details: card.description,
+          balanceAfter: updated.cash,
+          tileIndex: freeIdx,
+        );
+        if (freeIdx != null) {
+          await _moveDirectlyToTile(
+            freeIdx,
+            awardPassStart: true,
+            gen: _sessionGeneration,
+          );
+        } else {
+          _persistState();
+          _safeNotify();
+        }
+        return true;
+    }
+  }
+
+  bool _checkSpecialGoalVictory() {
+    if (_rulesConfig.quickMode != QuickGameMode.specialGoal ||
+        _phase == TurnPhase.gameOver) {
+      return false;
+    }
+    Player? achievedBy;
+    for (final p in _players) {
+      if (p.isBankrupt) continue;
+      final met = switch (_rulesConfig.specialGoalKind) {
+        SpecialGoalKind.firstBusinessCenter => tiles.any(
+            (t) =>
+                t.isPurchasable &&
+                propertyStateOf(t.index).ownerId == p.id &&
+                propertyStateOf(t.index).level >= 5,
+          ),
+        SpecialGoalKind.propertyCount => ownedPropertiesOf(p.id).length >= 8,
+        SpecialGoalKind.rentCollected => p.totalRentCollected >= 600,
+        SpecialGoalKind.netWorthTarget => calculateNetWorth(p.id) >= 2500,
+        SpecialGoalKind.monopolySets => DistrictGroup.values
+                .where((g) => ownsFullDistrict(p.id, g))
+                .length >=
+            2,
+      };
+      if (met) {
+        achievedBy = p;
+        break;
+      }
+    }
+    if (achievedBy == null) return false;
+
+    _winner = achievedBy;
+    _finalizeMatchAnalyticsBeforeGameOver();
+    _phase = TurnPhase.gameOver;
+    _completedMatchStatsToken++;
+    _storageService.clearSavedGame();
+    _hasSavedSession = false;
+    _emitBanner(
+      tag: 'ЦЕЛЬ ДОСТИГНУТА!',
+      title: '${achievedBy.name} выполнил цель «${_rulesConfig.specialGoalKind.title}»!',
+      subtitle: _rulesConfig.specialGoalKind.description,
+      tone: ConsoleBannerTone.monopoly,
+    );
+    _recordEvent(
+      actor: achievedBy,
+      category: ChronicleCategory.system,
+      title: 'Победа по особой цели: ${_rulesConfig.specialGoalKind.title}',
+      details: _rulesConfig.specialGoalKind.description,
+      balanceAfter: achievedBy.cash,
+    );
+    _safeNotify();
+    return true;
   }
 
   void endTurn() {
@@ -4775,7 +5326,13 @@ class GameViewModel extends ChangeNotifier {
                 .length ==
             _tilesInGroup(tile.group!).length - 1;
 
-    final safetyReserve = completesDistrict ? 40 : 110;
+    final baseReserve = switch (bot.difficulty) {
+      BotDifficulty.veryEasy => 220,
+      BotDifficulty.easy => 150,
+      BotDifficulty.normal => 110,
+      BotDifficulty.hard => 50,
+    };
+    final safetyReserve = completesDistrict ? min(40, baseReserve) : baseReserve;
     if (bot.cash >= tile.price + safetyReserve ||
         (bot.cash >= tile.price && tile.price <= 200)) {
       buyCurrentProperty();
@@ -4788,9 +5345,16 @@ class GameViewModel extends ChangeNotifier {
     var bot = currentPlayer;
     if (bot == null || !bot.isBot || bot.isBankrupt) return;
 
+    final reserve = switch (bot.difficulty) {
+      BotDifficulty.veryEasy => 340,
+      BotDifficulty.easy => 280,
+      BotDifficulty.normal => 240,
+      BotDifficulty.hard => 140,
+    };
+
     for (final tile in tiles) {
       bot = currentPlayer!;
-      if (bot.cash > tile.unmortgageCost + 280 &&
+      if (bot.cash > tile.unmortgageCost + reserve + 40 &&
           canUnmortgage(tile.index, bot.id)) {
         unmortgageProperty(tile.index);
       }
@@ -4801,11 +5365,50 @@ class GameViewModel extends ChangeNotifier {
       built = false;
       for (final tile in tiles) {
         bot = currentPlayer!;
-        if (bot.cash > tile.houseCost + 240 && canBuildOn(tile.index, bot.id)) {
+        if (bot.cash > tile.houseCost + reserve &&
+            canBuildOn(tile.index, bot.id)) {
           buildStructure(tile.index);
           built = true;
         }
       }
+    }
+  }
+
+  Future<void> _maybeBotPlayActionCard() async {
+    final bot = currentPlayer;
+    if (bot == null ||
+        !bot.isBot ||
+        bot.isBankrupt ||
+        bot.actionCards.isEmpty ||
+        _phase != TurnPhase.waitingForRoll) {
+      return;
+    }
+    if (bot.difficulty == BotDifficulty.veryEasy && _random.nextInt(4) != 0) {
+      return;
+    }
+    if (bot.actionCards.contains(ActionCardKind.auditLeader) && _turnNumber >= 2) {
+      await playActionCard(ActionCardKind.auditLeader);
+      return;
+    }
+    if (bot.actionCards.contains(ActionCardKind.rentShield) &&
+        !bot.rentShieldActive &&
+        bot.cash < 450) {
+      await playActionCard(ActionCardKind.rentShield);
+      return;
+    }
+    if (bot.actionCards.contains(ActionCardKind.buildDiscount) &&
+        !bot.buildDiscountActive &&
+        DistrictGroup.values.any((g) => ownsFullDistrict(bot.id, g))) {
+      await playActionCard(ActionCardKind.buildDiscount);
+      return;
+    }
+    if (bot.actionCards.contains(ActionCardKind.teleportFree) &&
+        bot.cash >= 350 &&
+        tiles.any(
+          (t) => t.isPurchasable && propertyStateOf(t.index).ownerId == null,
+        )) {
+      await playActionCard(ActionCardKind.teleportFree);
+      return;
     }
   }
 
@@ -4829,6 +5432,7 @@ class GameViewModel extends ChangeNotifier {
         }
       }
       _performBotManagement();
+      await _maybeBotPlayActionCard();
       if (_isValidSession(gen) && _phase == TurnPhase.waitingForRoll) {
         await rollDiceAndMove();
       }

@@ -984,7 +984,7 @@ class _TradeBuilderSheetBodyState extends State<_TradeBuilderSheetBody> {
             : 'Выберите активы для обмена');
 
     return Container(
-      padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+      padding: EdgeInsets.fromLTRB(14, hasAnySelection ? 6 : 10, 14, 12),
       decoration: const BoxDecoration(
         color: Color(0xFF0A1424),
         border: Border(
@@ -1002,6 +1002,27 @@ class _TradeBuilderSheetBodyState extends State<_TradeBuilderSheetBody> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
+          if (hasAnySelection && (giveVal + takeVal) > 0) ...<Widget>[
+            ClipRRect(
+              borderRadius: BorderRadius.circular(3),
+              child: SizedBox(
+                height: 4,
+                child: Row(
+                  children: <Widget>[
+                    Expanded(
+                      flex: max(1, giveVal),
+                      child: Container(color: _giveAccent),
+                    ),
+                    Expanded(
+                      flex: max(1, takeVal),
+                      child: Container(color: _takeAccent),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 3),
+          ],
           // Header of summary table
           Row(
             children: <Widget>[
@@ -1042,7 +1063,7 @@ class _TradeBuilderSheetBodyState extends State<_TradeBuilderSheetBody> {
                 ),
             ],
           ),
-          const SizedBox(height: 7),
+          SizedBox(height: hasAnySelection ? 4 : 7),
           // Two explicit visual columns: YOU GIVE vs YOU RECEIVE
           IntrinsicHeight(
             child: Row(
@@ -1108,7 +1129,7 @@ class _TradeBuilderSheetBodyState extends State<_TradeBuilderSheetBody> {
               ],
             ),
           ),
-          const SizedBox(height: 7),
+          SizedBox(height: hasAnySelection ? 4 : 7),
           // Plain-language deal status / AI evaluation hint
           Text(
             statusHintText,

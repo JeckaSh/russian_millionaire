@@ -160,6 +160,14 @@ class AuctionOverlayCard extends StatelessWidget {
                                 fontWeight: FontWeight.w900,
                               ),
                             ),
+                            Text(
+                              'Номинал: ${tile.price} млн • В торгах: ${auction.participantIds.length - auction.passedIds.length}',
+                              style: const TextStyle(
+                                color: AppTheme.mutedText,
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
                           ],
                         ),
                       ),

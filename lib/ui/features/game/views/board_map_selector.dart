@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../../domain/models/board_art_resolver.dart';
 import '../../../../domain/models/custom_board_map.dart';
 import '../../../../domain/models/game_board_map.dart';
 import '../../../core/app_theme.dart';
@@ -159,10 +160,18 @@ class _CustomBoardTile extends StatelessWidget {
                   color: AppTheme.amberLight.withValues(alpha: 0.16),
                   borderRadius: BorderRadius.circular(14),
                 ),
-                child: const Icon(
-                  Icons.design_services_rounded,
-                  size: 26,
-                  color: AppTheme.amberLight,
+                clipBehavior: Clip.antiAlias,
+                child: Image.asset(
+                  resolveBoardCenterArtAssetPath(
+                    boardId: board.baseTemplateId,
+                    customBoard: board,
+                  ),
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, _, _) => const Icon(
+                    Icons.design_services_rounded,
+                    color: AppTheme.amberLight,
+                    size: 26,
+                  ),
                 ),
               ),
               const SizedBox(width: 12),
@@ -349,7 +358,13 @@ class _BoardPresetTile extends StatelessWidget {
                       .withValues(alpha: available ? 0.18 : 0.06),
                   borderRadius: BorderRadius.circular(15),
                 ),
-                child: Icon(preset.icon, size: 30, color: accent),
+                clipBehavior: Clip.antiAlias,
+                child: Image.asset(
+                  resolveBoardCenterArtAssetPath(boardId: preset.id),
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, _, _) =>
+                      Icon(preset.icon, size: 30, color: accent),
+                ),
               ),
               const SizedBox(width: 13),
               Expanded(

@@ -82,7 +82,67 @@ class GameRulesCard extends StatelessWidget {
               ],
             ),
           ],
-          const SizedBox(height: 8),
+          if (rules.quickMode == QuickGameMode.specialGoal) ...<Widget>[
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: <Widget>[
+                for (final goal in SpecialGoalKind.values)
+                  ChoiceChip(
+                    label: Text(
+                      goal.title,
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    selected: rules.specialGoalKind == goal,
+                    onSelected: (_) =>
+                        onChanged(rules.copyWith(specialGoalKind: goal)),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Цель: ${rules.specialGoalKind.description}',
+              style: const TextStyle(
+                fontSize: 11.5,
+                color: AppTheme.goldLight,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+          const SizedBox(height: 6),
+          SwitchListTile.adaptive(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            title: const Text(
+              'Скоростной кубик (Speed Die)',
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+            ),
+            subtitle: const Text(
+              'Открывается после 1-го круга: +1/+3, Автобус, Магнат',
+              style: TextStyle(fontSize: 11, color: AppTheme.mutedText),
+            ),
+            value: rules.speedDieEnabled,
+            onChanged: (v) => onChanged(rules.copyWith(speedDieEnabled: v)),
+          ),
+          SwitchListTile.adaptive(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            title: const Text(
+              'Карты действий (3 карты каждому на старте)',
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+            ),
+            subtitle: const Text(
+              'Тактические одноразовые карты в стиле Switch',
+              style: TextStyle(fontSize: 11, color: AppTheme.mutedText),
+            ),
+            value: rules.actionCardsEnabled,
+            onChanged: (v) => onChanged(rules.copyWith(actionCardsEnabled: v)),
+          ),
+          const SizedBox(height: 4),
           Theme(
             data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
             child: ExpansionTile(
@@ -90,7 +150,13 @@ class GameRulesCard extends StatelessWidget {
               childrenPadding: const EdgeInsets.only(top: 4),
               dense: true,
               title: Text(
-                'Домашние правила (${rules.startingCash} млн${rules.doubleStartLandingBonus ? ' • Старт ×2' : ''}${rules.noRentInJail ? ' • Без ренты в изоляции' : ''}${rules.freeParkingJackpot ? ' • Банк парковки' : ''})',
+                'Домашние правила (${rules.startingCash} млн'
+                '${rules.doubleStartLandingBonus ? ' • Старт ×2' : ''}'
+                '${rules.noRentInJail ? ' • Без ренты в изоляции' : ''}'
+                '${rules.freeParkingJackpot ? ' • Банк парковки' : ''}'
+                '${rules.snakeEyesBonus ? ' • 1+1 = +500' : ''}'
+                '${rules.buildWithoutMonopoly ? ' • Свободная стройка' : ''}'
+                '${rules.alwaysAuction ? ' • Всегда торги' : ''})',
                 style: const TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w700,
@@ -147,6 +213,38 @@ class GameRulesCard extends StatelessWidget {
                   value: rules.freeParkingJackpot,
                   onChanged: (v) =>
                       onChanged(rules.copyWith(freeParkingJackpot: v)),
+                ),
+                SwitchListTile.adaptive(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text(
+                    '«Змеиные глаза» (дубль 1:1 = +500 млн)',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                  value: rules.snakeEyesBonus,
+                  onChanged: (v) =>
+                      onChanged(rules.copyWith(snakeEyesBonus: v)),
+                ),
+                SwitchListTile.adaptive(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text(
+                    'Стройка филиалов без полной монополии',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                  value: rules.buildWithoutMonopoly,
+                  onChanged: (v) =>
+                      onChanged(rules.copyWith(buildWithoutMonopoly: v)),
+                ),
+                SwitchListTile.adaptive(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text(
+                    'Обязательный аукцион на каждый свободный участок',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                  value: rules.alwaysAuction,
+                  onChanged: (v) => onChanged(rules.copyWith(alwaysAuction: v)),
                 ),
               ],
             ),

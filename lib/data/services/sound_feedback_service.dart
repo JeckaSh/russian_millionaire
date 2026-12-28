@@ -68,4 +68,62 @@ class SoundFeedbackService {
       volume: 0.14,
     );
   }
+
+  void playStepTick({required bool enabled}) {
+    if (!enabled) return;
+    web_audio.playWebTone(
+      frequencyHz: 340,
+      durationMs: 32,
+      waveType: 'sine',
+      volume: 0.11,
+    );
+  }
+
+  void playBuildHammer({required bool enabled}) {
+    if (!enabled) return;
+    HapticFeedback.mediumImpact();
+    web_audio.playWebTone(
+      frequencyHz: 392,
+      durationMs: 65,
+      waveType: 'triangle',
+      volume: 0.22,
+    );
+    web_audio.playWebTone(
+      frequencyHz: 587.33,
+      durationMs: 110,
+      waveType: 'triangle',
+      volume: 0.22,
+      delayMs: 75,
+    );
+  }
+
+  void playMonopolyFanfare({required bool enabled}) {
+    if (!enabled) return;
+    HapticFeedback.mediumImpact();
+    const notes = <double>[523.25, 659.25, 783.99, 1046.50];
+    for (var i = 0; i < notes.length; i++) {
+      web_audio.playWebTone(
+        frequencyHz: notes[i],
+        durationMs: i == notes.length - 1 ? 220 : 100,
+        waveType: 'triangle',
+        volume: 0.22,
+        delayMs: i * 85,
+      );
+    }
+  }
+
+  void playVictoryFanfare({required bool enabled}) {
+    if (!enabled) return;
+    HapticFeedback.heavyImpact();
+    const notes = <double>[523.25, 659.25, 783.99, 1046.50, 1318.51];
+    for (var i = 0; i < notes.length; i++) {
+      web_audio.playWebTone(
+        frequencyHz: notes[i],
+        durationMs: i == notes.length - 1 ? 340 : 115,
+        waveType: 'sine',
+        volume: 0.24,
+        delayMs: i * 105,
+      );
+    }
+  }
 }

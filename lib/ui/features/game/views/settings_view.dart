@@ -414,6 +414,52 @@ class _SettingsViewState extends State<SettingsView> {
                               Row(
                                 children: <Widget>[
                                   const Icon(
+                                    Icons.view_in_ar_rounded,
+                                    color: AppTheme.goldLight,
+                                    size: 18,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  const Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: <Widget>[
+                                        Text(
+                                          'Настольный 2.5D-ракурс (Switch)',
+                                          style: TextStyle(
+                                            fontSize: 13.5,
+                                            fontWeight: FontWeight.w900,
+                                          ),
+                                        ),
+                                        Text(
+                                          'Объёмная перспектива поля на игровом столе',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            color: AppTheme.mutedText,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  Switch.adaptive(
+                                    value: widget.settingsService
+                                        .tabletop25DEnabled,
+                                    activeThumbColor: AppTheme.goldLight,
+                                    activeTrackColor:
+                                        AppTheme.gold.withValues(alpha: 0.42),
+                                    materialTapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                    onChanged: widget.settingsService
+                                        .setTabletop25DEnabled,
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 8),
+                              Row(
+                                children: <Widget>[
+                                  const Icon(
                                     Icons.volume_up_rounded,
                                     color: AppTheme.goldLight,
                                     size: 18,

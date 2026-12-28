@@ -1,4 +1,6 @@
-import 'package:flame/game.dart';
+import 'dart:math' as math;
+
+import 'package:flame/game.dart' hide Matrix4;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -9,6 +11,7 @@ import '../../../../data/services/pwa_install_service.dart';
 import '../../../../data/services/room_invite_helper.dart';
 import '../../../../data/services/settings_service.dart';
 import '../../../../data/services/sound_feedback_service.dart';
+import '../../../../domain/models/chronicle_entry.dart';
 import '../../../../domain/models/event_card.dart';
 import '../../../../domain/models/multiplayer_models.dart';
 import '../../../../domain/models/player.dart';
@@ -79,6 +82,8 @@ class _GameScreenState extends State<GameScreen> {
   static const SoundFeedbackService _sound = SoundFeedbackService();
   TurnPhase? _lastSoundPhase;
   int _lastBannerSeqSound = 0;
+  int? _lastSoundPlayerPos;
+  int _lastChronicleLenSound = 0;
 
   @override
   void initState() {
@@ -116,15 +121,35 @@ class _GameScreenState extends State<GameScreen> {
         _sound.playDiceRoll(enabled: true);
       } else if (vm.phase == TurnPhase.auction) {
         _sound.playAuctionTap(enabled: true);
+      } else if (vm.phase == TurnPhase.gameOver) {
+        _sound.playVictoryFanfare(enabled: true);
       } else if (prevPhase == TurnPhase.awaitingBuyDecision &&
           vm.phase != TurnPhase.auction) {
         _sound.playDealChime(enabled: true);
       }
     }
+    final activePos = vm.currentPlayer?.position;
+    if (vm.phase == TurnPhase.moving &&
+        activePos != null &&
+        activePos != _lastSoundPlayerPos) {
+      _lastSoundPlayerPos = activePos;
+      _sound.playStepTick(enabled: true);
+    } else if (vm.phase != TurnPhase.moving) {
+      _lastSoundPlayerPos = activePos;
+    }
+    if (vm.chronicle.length != _lastChronicleLenSound) {
+      _lastChronicleLenSound = vm.chronicle.length;
+      if (vm.chronicle.isNotEmpty &&
+          vm.chronicle.first.category == ChronicleCategory.building) {
+        _sound.playBuildHammer(enabled: true);
+      }
+    }
     final banner = vm.latestBanner;
     if (banner != null && banner.seq != _lastBannerSeqSound) {
       _lastBannerSeqSound = banner.seq;
-      if (banner.tone == ConsoleBannerTone.alert) {
+      if (banner.tone == ConsoleBannerTone.monopoly) {
+        _sound.playMonopolyFanfare(enabled: true);
+      } else if (banner.tone == ConsoleBannerTone.alert) {
         _sound.playAlert(enabled: true);
       } else if (banner.tone == ConsoleBannerTone.deal) {
         _sound.playDealChime(enabled: true);
@@ -162,6 +187,7 @@ class _GameScreenState extends State<GameScreen> {
       listenable: Listenable.merge(<Listenable>[
         widget.viewModel,
         widget.multiplayerService,
+        widget.settingsService,
       ]),
       builder: (context, _) {
         if (widget.viewModel.phase == TurnPhase.setup) {
@@ -447,7 +473,7 @@ class _GameScreenState extends State<GameScreen> {
           child: Stack(
             children: <Widget>[
               Positioned.fill(
-                child: GameWidget<BelyMonopolyGame>(game: _flameGame),
+                child: _buildTabletopBoardViewport(),
               ),
               Positioned(
                 top: 12,
@@ -614,7 +640,7 @@ class _GameScreenState extends State<GameScreen> {
           child: Stack(
             children: <Widget>[
               Positioned.fill(
-                child: GameWidget<BelyMonopolyGame>(game: _flameGame),
+                child: _buildTabletopBoardViewport(),
               ),
               Positioned(
                 top: 6,
@@ -687,7 +713,7 @@ class _GameScreenState extends State<GameScreen> {
           child: Stack(
             children: <Widget>[
               Positioned.fill(
-                child: GameWidget<BelyMonopolyGame>(game: _flameGame),
+                child: _buildTabletopBoardViewport(),
               ),
               Positioned(
                 top: 14,
@@ -1545,8 +1571,59 @@ class _GameScreenState extends State<GameScreen> {
               _flameGame.resetCameraOverview();
             },
           ),
+          if (!inlineMode) ...<Widget>[
+            Container(width: 1, height: 18, color: Colors.white12),
+            IconButton(
+              tooltip: widget.settingsService.tabletop25DEnabled
+                  ? 'Плоский вид 2D'
+                  : 'Настольный ракурс 2.5D',
+              visualDensity: VisualDensity.compact,
+              icon: Icon(
+                Icons.view_in_ar_rounded,
+                size: 19,
+                color: widget.settingsService.tabletop25DEnabled
+                    ? AppTheme.goldLight
+                    : AppTheme.ivory,
+              ),
+              onPressed: () => widget.settingsService.setTabletop25DEnabled(
+                !widget.settingsService.tabletop25DEnabled,
+              ),
+            ),
+          ],
         ],
       ),
+    );
+  }
+
+  Widget _buildTabletopBoardViewport() {
+    final tiltEnabled = widget.settingsService.tabletop25DEnabled;
+    final boardWidget = GameWidget<BelyMonopolyGame>(game: _flameGame);
+
+    return Container(
+      decoration: const BoxDecoration(
+        gradient: RadialGradient(
+          center: Alignment(0, -0.05),
+          radius: 0.95,
+          colors: <Color>[
+            Color(0xFF162B47),
+            Color(0xFF0A1423),
+            Color(0xFF050A12),
+          ],
+          stops: <double>[0.0, 0.58, 1.0],
+        ),
+      ),
+      child: tiltEnabled
+          ? Padding(
+              padding: const EdgeInsets.all(6),
+              child: Transform(
+                alignment: Alignment.center,
+                transform: Matrix4.identity()
+                  ..setEntry(3, 2, 0.00042)
+                  ..rotateX(-0.14),
+                child: boardWidget,
+              ),
+            )
+          : boardWidget,
     );
   }
 
@@ -1736,6 +1813,7 @@ class _GameScreenState extends State<GameScreen> {
       TurnPhase.waitingForRoll =>
         actor.inJail ? 'В отделе полиции' : 'Ожидание броска',
       TurnPhase.rolling => 'Бросок кубиков...',
+      TurnPhase.choosingBusMove => 'Скоростной кубик: Автобус',
       TurnPhase.moving => 'Движение по полю',
       TurnPhase.awaitingBuyDecision => 'Свободный объект',
       TurnPhase.auction => 'Городской аукцион',
@@ -2177,6 +2255,19 @@ class _GameScreenState extends State<GameScreen> {
                   ),
                   const SizedBox(width: 8),
                 ],
+                if (actor.actionCards.isNotEmpty) ...<Widget>[
+                  Expanded(
+                    child: GameActionButton(
+                      label: 'Карты',
+                      icon: Icons.style_rounded,
+                      badgeText: '${actor.actionCards.length}',
+                      variant: GameButtonVariant.amber,
+                      compact: true,
+                      onPressed: () => _showActionCardsSheet(context, vm, actor),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                ],
                 Expanded(
                   child: GameActionButton(
                     label: 'Мои активы',
@@ -2196,6 +2287,42 @@ class _GameScreenState extends State<GameScreen> {
           ],
         );
 
+      case TurnPhase.choosingBusMove:
+        final options = <int>{vm.die1, vm.die2, vm.diceTotal}.toList();
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            _buildTurnPhaseStatusStrip(vm, actor),
+            const Text(
+              'Грань «Автобус»: выберите количество клеток',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: AppTheme.goldLight,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: <Widget>[
+                for (var i = 0; i < options.length; i++) ...<Widget>[
+                  if (i > 0) const SizedBox(width: 6),
+                  Expanded(
+                    child: GameActionButton(
+                      label: '${options[i]} кл.',
+                      icon: Icons.directions_bus_rounded,
+                      variant: options[i] == vm.diceTotal
+                          ? GameButtonVariant.primary
+                          : GameButtonVariant.secondary,
+                      compact: true,
+                      onPressed: () => vm.chooseBusMove(options[i]),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ],
+        );
+
       case TurnPhase.rolling:
       case TurnPhase.moving:
         return Container(
@@ -2209,7 +2336,7 @@ class _GameScreenState extends State<GameScreen> {
           child: Text(
             vm.phase == TurnPhase.rolling
                 ? 'Бросаем кубики...'
-                : 'Переход по городу Белому (${vm.die1} + ${vm.die2} = ${vm.diceTotal})...',
+                : 'Переход по полю (${vm.die1} + ${vm.die2}${vm.speedDieFace != null ? ' • ${vm.speedDieFace!.label}' : ''})...',
             style: const TextStyle(
               fontWeight: FontWeight.w800,
               color: AppTheme.goldLight,
@@ -2383,6 +2510,19 @@ class _GameScreenState extends State<GameScreen> {
                   ),
                   const SizedBox(width: 8),
                 ],
+                if (actor.actionCards.isNotEmpty) ...<Widget>[
+                  Expanded(
+                    child: GameActionButton(
+                      label: 'Карты',
+                      icon: Icons.style_rounded,
+                      badgeText: '${actor.actionCards.length}',
+                      variant: GameButtonVariant.amber,
+                      compact: true,
+                      onPressed: () => _showActionCardsSheet(context, vm, actor),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                ],
                 Expanded(
                   child: GameActionButton(
                     label: 'Филиалы',
@@ -2412,6 +2552,115 @@ class _GameScreenState extends State<GameScreen> {
     }
   }
 
+  void _showActionCardsSheet(
+    BuildContext context,
+    GameViewModel vm,
+    Player actor,
+  ) {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: AppTheme.surfaceCard,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (sheetCtx) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                const Row(
+                  children: <Widget>[
+                    Icon(Icons.style_rounded, color: AppTheme.amberLight),
+                    SizedBox(width: 8),
+                    Text(
+                      'Карты действий (Switch)',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                const Text(
+                  'Одноразовые тактические карты. Можно разыграть в свой ход до броска или перед его завершением.',
+                  style: TextStyle(fontSize: 12, color: AppTheme.mutedText),
+                ),
+                const SizedBox(height: 12),
+                for (final card in actor.actionCards)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: () {
+                        Navigator.of(sheetCtx).pop();
+                        vm.playActionCard(card);
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: AppTheme.surfaceElevated,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: card.accentColor.withValues(alpha: 0.45),
+                          ),
+                        ),
+                        child: Row(
+                          children: <Widget>[
+                            CircleAvatar(
+                              radius: 18,
+                              backgroundColor:
+                                  card.accentColor.withValues(alpha: 0.2),
+                              child: Icon(
+                                card.icon,
+                                color: card.accentColor,
+                                size: 20,
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: <Widget>[
+                                  Text(
+                                    card.title,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 13.5,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    card.description,
+                                    style: const TextStyle(
+                                      fontSize: 11.5,
+                                      color: AppTheme.mutedText,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            const Icon(
+                              Icons.play_arrow_rounded,
+                              color: AppTheme.goldLight,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   Widget _buildEventCardOverlay(EventCard card) {
     final isChance = card.deck == DeckType.chance;
     final accent =
@@ -2423,7 +2672,25 @@ class _GameScreenState extends State<GameScreen> {
       padding: const EdgeInsets.all(20),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 390),
-        child: GlassPanel(
+        child: TweenAnimationBuilder<double>(
+          key: ValueKey<String>('event_card_${card.id}'),
+          tween: Tween<double>(begin: 0.0, end: 1.0),
+          duration: const Duration(milliseconds: 420),
+          curve: Curves.easeOutBack,
+          builder: (context, t, child) {
+            final clamped = t.clamp(0.0, 1.0);
+            final tiltY = (1.0 - clamped) * (math.pi * 0.42);
+            final scale = 0.86 + 0.14 * t;
+            return Transform(
+              alignment: Alignment.center,
+              transform: Matrix4.identity()
+                ..setEntry(3, 2, 0.0012)
+                ..rotateY(tiltY)
+                ..scaleByDouble(scale, scale, 1.0, 1.0),
+              child: Opacity(opacity: clamped, child: child),
+            );
+          },
+          child: GlassPanel(
           highlighted: true,
           accentColor: accent,
           padding: const EdgeInsets.all(22),
@@ -2494,6 +2761,7 @@ class _GameScreenState extends State<GameScreen> {
               ],
             ],
           ),
+        ),
         ),
       ),
     );

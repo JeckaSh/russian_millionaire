@@ -105,10 +105,10 @@ class _VictoryAnalyticsOverlayState extends State<VictoryAnalyticsOverlay> {
                   ),
                 ),
                 const SizedBox(height: 10),
-                const Text(
-                  'ЛИДЕР БИЗНЕСА Г. БЕЛЫЙ',
+                Text(
+                  'ПОБЕДИТЕЛЬ • ${viewModel.activeBoardTitle.toUpperCase()}',
                   textAlign: TextAlign.center,
-                  style: TextStyle(
+                  style: const TextStyle(
                     fontSize: 11.5,
                     fontWeight: FontWeight.w900,
                     letterSpacing: 1.4,
@@ -125,6 +125,13 @@ class _VictoryAnalyticsOverlayState extends State<VictoryAnalyticsOverlay> {
                     color: AppTheme.ivory,
                   ),
                 ),
+                if (ranked.length >= 2) ...<Widget>[
+                  const SizedBox(height: 12),
+                  _SwitchWinnerPodium(
+                    ranked: ranked,
+                    netWorthOf: viewModel.calculateNetWorth,
+                  ),
+                ],
                 const SizedBox(height: 12),
                 // Net worth dynamics chart card
                 Container(
@@ -571,5 +578,107 @@ class _NetWorthChartPainter extends CustomPainter {
     return oldDelegate.points != points ||
         oldDelegate.players != players ||
         oldDelegate.winnerId != winnerId;
+  }
+}
+
+class _SwitchWinnerPodium extends StatelessWidget {
+  const _SwitchWinnerPodium({
+    required this.ranked,
+    required this.netWorthOf,
+  });
+
+  final List<Player> ranked;
+  final int Function(String playerId) netWorthOf;
+
+  @override
+  Widget build(BuildContext context) {
+    final p1 = ranked[0];
+    final p2 = ranked[1];
+    final p3 = ranked.length >= 3 ? ranked[2] : null;
+
+    Widget buildSlot(Player p, int place, double barHeight, Color medal) {
+      return Expanded(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            CircleAvatar(
+              radius: place == 1 ? 18 : 15,
+              backgroundColor: p.color,
+              child: Icon(
+                p.token.icon,
+                color: Colors.white,
+                size: place == 1 ? 19 : 16,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              p.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: place == 1 ? 12 : 11,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            Text(
+              '${netWorthOf(p.id)} млн',
+              style: const TextStyle(
+                fontSize: 10,
+                color: AppTheme.mutedText,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Container(
+              height: barHeight,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: <Color>[
+                    medal.withValues(alpha: 0.38),
+                    medal.withValues(alpha: 0.14),
+                  ],
+                ),
+                borderRadius: const BorderRadius.vertical(
+                  top: Radius.circular(10),
+                ),
+                border: Border.all(color: medal.withValues(alpha: 0.6)),
+              ),
+              child: Text(
+                '#$place',
+                style: TextStyle(
+                  fontSize: place == 1 ? 15 : 13,
+                  fontWeight: FontWeight.w900,
+                  color: medal,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(10, 10, 10, 0),
+      decoration: BoxDecoration(
+        color: AppTheme.bgDark.withValues(alpha: 0.62),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Colors.white10),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: <Widget>[
+          buildSlot(p2, 2, 34, const Color(0xFFCBD5E1)),
+          const SizedBox(width: 8),
+          buildSlot(p1, 1, 48, const Color(0xFFFBBF24)),
+          if (p3 != null) ...<Widget>[
+            const SizedBox(width: 8),
+            buildSlot(p3, 3, 26, const Color(0xFFFB923C)),
+          ],
+        ],
+      ),
+    );
   }
 }

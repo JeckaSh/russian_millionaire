@@ -1,9 +1,12 @@
+import 'dart:async';
 import 'dart:math';
 import 'dart:ui' as ui;
 
 import 'package:flame/components.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
+import '../../../../domain/models/board_art_resolver.dart';
 import '../../../../domain/models/board_tile.dart';
 import '../../../../domain/models/custom_board_map.dart';
 import '../../../../domain/models/game_board_map.dart';
@@ -20,11 +23,59 @@ class MonopolyBoardComponent extends PositionComponent {
 
   final GameViewModel viewModel;
   double _pulseTime = 0;
+  final Map<int, int> _lastBuildingLevels = <int, int>{};
+  final Map<int, double> _buildingPopAnim = <int, double>{};
+  final Map<String, ui.Image> _centerArtCache = <String, ui.Image>{};
+  final Set<String> _centerArtLoading = <String>{};
+
+  void _ensureCenterArtLoaded(String assetPath) {
+    if (_centerArtCache.containsKey(assetPath) ||
+        _centerArtLoading.contains(assetPath)) {
+      return;
+    }
+    _centerArtLoading.add(assetPath);
+    () async {
+      try {
+        final data = await rootBundle.load(assetPath);
+        final bytes = data.buffer.asUint8List();
+        final completer = Completer<ui.Image>();
+        ui.decodeImageFromList(bytes, completer.complete);
+        final image = await completer.future;
+        _centerArtCache[assetPath] = image;
+      } catch (_) {
+        // Fallback smoothly to procedural map if asset is unavailable.
+      }
+    }();
+  }
 
   @override
   void update(double dt) {
     super.update(dt);
     _pulseTime += dt;
+
+    for (final entry in viewModel.properties.entries) {
+      final prev = _lastBuildingLevels[entry.key] ?? 0;
+      final curr = entry.value.level;
+      if (curr > prev) {
+        _buildingPopAnim[entry.key] = 1.0;
+      }
+      _lastBuildingLevels[entry.key] = curr;
+    }
+
+    if (_buildingPopAnim.isNotEmpty) {
+      final done = <int>[];
+      for (final key in _buildingPopAnim.keys) {
+        final next = _buildingPopAnim[key]! - dt * 2.4;
+        if (next <= 0) {
+          done.add(key);
+        } else {
+          _buildingPopAnim[key] = next;
+        }
+      }
+      for (final key in done) {
+        _buildingPopAnim.remove(key);
+      }
+    }
   }
 
   @override
@@ -48,21 +99,49 @@ class MonopolyBoardComponent extends PositionComponent {
     const size = BoardLayoutGeometry.boardSize;
     const outerRect = Rect.fromLTWH(0, 0, size, size);
     final frameRRect =
-        RRect.fromRectAndRadius(outerRect, const Radius.circular(24));
+        RRect.fromRectAndRadius(outerRect, const Radius.circular(26));
+
+    // Tabletop 3D drop shadow & thick beveled Switch board base
+    canvas.drawRRect(
+      frameRRect.shift(const Offset(0, 16)),
+      Paint()..color = const Color(0x88000000),
+    );
+    canvas.drawRRect(
+      frameRRect.inflate(6),
+      Paint()..color = const Color(0xFF0A1220),
+    );
 
     final bgPaint = Paint()
       ..shader = ui.Gradient.linear(
         Offset.zero,
         const Offset(size, size),
-        const <Color>[Color(0xFFF8FAFC), Color(0xFFE2E8F0)],
+        const <Color>[Color(0xFFFAF8F2), Color(0xFFE5E9F0)],
       );
     canvas.drawRRect(frameRRect, bgPaint);
 
-    final borderPaint = Paint()
-      ..color = const Color(0xFF0F172A)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 8;
-    canvas.drawRRect(frameRRect.deflate(4), borderPaint);
+    // Subtle cardboard grain lines for tactile feel
+    final grainPaint = Paint()
+      ..color = const Color(0x080F172A)
+      ..strokeWidth = 1;
+    for (var i = 36.0; i < size; i += 44.0) {
+      canvas.drawLine(Offset(i, 12), Offset(i, size - 12), grainPaint);
+    }
+
+    // Outer lacquered bezel + top-left specular highlight
+    canvas.drawRRect(
+      frameRRect.deflate(4),
+      Paint()
+        ..color = const Color(0xFF0F172A)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 8,
+    );
+    canvas.drawRRect(
+      frameRRect.deflate(1),
+      Paint()
+        ..color = const Color(0x55FFFFFF)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.6,
+    );
   }
 
   void _drawCenterCourtyard(Canvas canvas) {
@@ -71,13 +150,38 @@ class MonopolyBoardComponent extends PositionComponent {
     const innerRect = Rect.fromLTWH(c, c, span, span);
     final isMoscow = viewModel.effectiveDeckBoardId == GameBoardId.moscow;
     final customBoard = viewModel.customBoard;
+    final artPath = resolveBoardCenterArtAssetPath(
+      boardId: viewModel.effectiveDeckBoardId,
+      customBoard: customBoard,
+    );
+    _ensureCenterArtLoaded(artPath);
+    final artImage = _centerArtCache[artPath];
 
-    if (customBoard != null) {
-      _drawCustomSchematicCityMap(canvas, innerRect, customBoard);
-    } else if (isMoscow) {
-      _drawMoscowSchematicCityMap(canvas, innerRect);
+    if (artImage != null) {
+      canvas.save();
+      canvas.clipRect(innerRect);
+      canvas.drawImageRect(
+        artImage,
+        Rect.fromLTWH(
+          0,
+          0,
+          artImage.width.toDouble(),
+          artImage.height.toDouble(),
+        ),
+        innerRect,
+        Paint()..filterQuality = FilterQuality.medium,
+      );
+      canvas.restore();
+      _drawLivingCityOverlay(canvas, innerRect, hasRasterArt: true);
     } else {
-      _drawSchematicCityMap(canvas, innerRect);
+      if (customBoard != null) {
+        _drawCustomSchematicCityMap(canvas, innerRect, customBoard);
+      } else if (isMoscow) {
+        _drawMoscowSchematicCityMap(canvas, innerRect);
+      } else {
+        _drawSchematicCityMap(canvas, innerRect);
+      }
+      _drawLivingCityOverlay(canvas, innerRect, hasRasterArt: false);
     }
 
     // Inner cartographic frame
@@ -197,6 +301,217 @@ class MonopolyBoardComponent extends PositionComponent {
         ..style = PaintingStyle.stroke
         ..strokeWidth = 3.5,
     );
+  }
+
+  void _drawLivingCityOverlay(
+    Canvas canvas,
+    Rect innerRect, {
+    bool hasRasterArt = false,
+  }) {
+    canvas.save();
+    canvas.clipRect(innerRect);
+
+    // Gentle day/evening cycle tint over the central city map
+    final cycle = 0.5 - 0.5 * cos(_pulseTime * 0.14);
+    if (cycle > 0.15) {
+      canvas.drawRect(
+        innerRect,
+        Paint()
+          ..color =
+              const Color(0xFF0F172A).withValues(alpha: cycle * 0.16),
+      );
+    }
+
+    const carColors = <Color>[
+      Color(0xFFEF4444),
+      Color(0xFF38BDF8),
+      Color(0xFFF59E0B),
+      Color(0xFF10B981),
+    ];
+
+    if (!hasRasterArt) {
+      // Animated tiny cars cruising along horizontal & vertical city avenues
+      for (var i = 0; i < 4; i++) {
+        final t = ((_pulseTime * (0.045 + i * 0.008)) + i * 0.27) % 1.0;
+        if (i.isEven) {
+          final y = innerRect.top + innerRect.height * (i == 0 ? 0.42 : 0.62);
+          final x = i == 0
+              ? ui.lerpDouble(innerRect.left - 24, innerRect.right + 24, t)!
+              : ui.lerpDouble(innerRect.right + 24, innerRect.left - 24, t)!;
+          _drawMiniVehicle(canvas, Offset(x, y), carColors[i],
+              horizontal: true, twilight: cycle);
+        } else {
+          final x = innerRect.left + innerRect.width * (i == 1 ? 0.37 : 0.63);
+          final y = i == 1
+              ? ui.lerpDouble(innerRect.top - 24, innerRect.bottom + 24, t)!
+              : ui.lerpDouble(innerRect.bottom + 24, innerRect.top - 24, t)!;
+          _drawMiniVehicle(canvas, Offset(x, y), carColors[i],
+              horizontal: false, twilight: cycle);
+        }
+      }
+
+      // Soft drifting clouds & Ferris wheel landmark
+      _drawFerrisWheel(
+        canvas,
+        center: Offset(innerRect.left + 115, innerRect.bottom - 125),
+        radius: 44,
+      );
+      _drawDynamicCitySkyline(canvas, innerRect, cycle);
+    }
+
+    for (var i = 0; i < 3; i++) {
+      final t = ((_pulseTime * 0.015) + i * 0.34) % 1.0;
+      final cx = ui.lerpDouble(innerRect.left - 90, innerRect.right + 90, t)!;
+      final cy = innerRect.top + 65 + i * 110;
+      final cloudPaint = Paint()
+        ..color = Colors.white.withValues(alpha: 0.24 - cycle * 0.08);
+      canvas.drawCircle(Offset(cx, cy), 28, cloudPaint);
+      canvas.drawCircle(Offset(cx + 22, cy + 5), 22, cloudPaint);
+      canvas.drawCircle(Offset(cx - 20, cy + 6), 20, cloudPaint);
+    }
+
+    // Gentle evening rain/fireflies when twilight hits
+    if (cycle > 0.45) {
+      for (var i = 0; i < 14; i++) {
+        final fx = innerRect.left +
+            ((i * 73 + sin(_pulseTime * 0.8 + i) * 35) % innerRect.width);
+        final fy = innerRect.top +
+            ((i * 97 + cos(_pulseTime * 0.6 + i) * 30) % innerRect.height);
+        final glowAlpha = (0.35 + 0.45 * sin(_pulseTime * 3.1 + i)) * cycle;
+        canvas.drawCircle(
+          Offset(fx, fy),
+          2.6,
+          Paint()..color = const Color(0xFFFDE047).withValues(alpha: glowAlpha),
+        );
+      }
+    }
+
+    // Victory celebration sparkles when a player wins
+    if (viewModel.phase == TurnPhase.gameOver) {
+      for (var i = 0; i < 18; i++) {
+        final seed = i * 1.37;
+        final x = innerRect.left +
+            innerRect.width * ((0.1 + (sin(seed + _pulseTime * 0.7) * 0.5 + 0.5) * 0.8));
+        final y = innerRect.top +
+            ((_pulseTime * (75 + (i % 4) * 20) + i * 95) % innerRect.height);
+        final color = carColors[i % carColors.length];
+        canvas.drawCircle(
+          Offset(x, y),
+          4.5,
+          Paint()..color = color.withValues(alpha: 0.75),
+        );
+      }
+    }
+
+    canvas.restore();
+  }
+
+  void _drawFerrisWheel(
+    Canvas canvas, {
+    required Offset center,
+    required double radius,
+  }) {
+    final spokePaint = Paint()
+      ..color = const Color(0x660F172A)
+      ..strokeWidth = 1.8;
+    // Support A-frame legs
+    canvas.drawLine(
+      center,
+      center + Offset(-radius * 0.55, radius * 1.05),
+      spokePaint..strokeWidth = 3,
+    );
+    canvas.drawLine(
+      center,
+      center + Offset(radius * 0.55, radius * 1.05),
+      spokePaint,
+    );
+    canvas.drawCircle(
+      center,
+      radius,
+      Paint()
+        ..color = const Color(0x8838BDF8)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.6,
+    );
+    const cabinColors = <Color>[
+      Color(0xFFEF4444),
+      Color(0xFFF59E0B),
+      Color(0xFF10B981),
+      Color(0xFF6366F1),
+    ];
+    for (var i = 0; i < 8; i++) {
+      final angle = _pulseTime * 0.28 + i * (pi / 4);
+      final pt = center + Offset(cos(angle) * radius, sin(angle) * radius);
+      canvas.drawLine(
+        center,
+        pt,
+        Paint()
+          ..color = const Color(0x44334155)
+          ..strokeWidth = 1.2,
+      );
+      canvas.drawCircle(pt, 4.2, Paint()..color = cabinColors[i % 4]);
+    }
+    canvas.drawCircle(center, 5, Paint()..color = const Color(0xFF0F172A));
+  }
+
+  void _drawDynamicCitySkyline(Canvas canvas, Rect innerRect, double cycle) {
+    final totalBuildings = viewModel.properties.values
+        .fold<int>(0, (sum, p) => sum + p.level);
+    final towerCount = (3 + totalBuildings ~/ 2).clamp(3, 10);
+    final baseLineY = innerRect.bottom - 38;
+    final startX = innerRect.right - 260;
+
+    for (var i = 0; i < towerCount; i++) {
+      final w = 16.0 + (i % 3) * 4;
+      final h = 22.0 + ((i * 17) % 34);
+      final x = startX + i * 22.0;
+      final rect = Rect.fromLTWH(x, baseLineY - h, w, h);
+      canvas.drawRect(
+        rect,
+        Paint()
+          ..color = (i.isEven
+                  ? const Color(0xFF1E293B)
+                  : const Color(0xFF334155))
+              .withValues(alpha: 0.42),
+      );
+      if (cycle > 0.25) {
+        final winPaint = Paint()
+          ..color = const Color(0xFFFDE047).withValues(alpha: 0.55 * cycle);
+        for (var wy = rect.top + 5; wy < rect.bottom - 5; wy += 7) {
+          canvas.drawRect(Rect.fromLTWH(x + 4, wy, 3, 3), winPaint);
+          if (w >= 18) {
+            canvas.drawRect(Rect.fromLTWH(x + 10, wy, 3, 3), winPaint);
+          }
+        }
+      }
+    }
+  }
+
+  void _drawMiniVehicle(
+    Canvas canvas,
+    Offset center,
+    Color bodyColor, {
+    required bool horizontal,
+    required double twilight,
+  }) {
+    final w = horizontal ? 16.0 : 9.0;
+    final h = horizontal ? 9.0 : 16.0;
+    final rect = Rect.fromCenter(center: center, width: w, height: h);
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(rect.shift(const Offset(1, 2)), const Radius.circular(3)),
+      Paint()..color = const Color(0x33000000),
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(rect, const Radius.circular(3)),
+      Paint()..color = bodyColor,
+    );
+    if (twilight > 0.25) {
+      canvas.drawCircle(
+        center + (horizontal ? const Offset(8, 0) : const Offset(0, 8)),
+        4.5,
+        Paint()..color = const Color(0xFFFDE047).withValues(alpha: twilight * 0.45),
+      );
+    }
   }
 
   String _wrapDeckLabel(String text) {
@@ -1361,63 +1676,94 @@ class MonopolyBoardComponent extends PositionComponent {
 
   void _drawCornerContent(Canvas canvas, BoardTile tile, Rect r) {
     final isMoscow = viewModel.effectiveDeckBoardId == GameBoardId.moscow;
+    final customTitle = viewModel.customBoard?.cityTitle;
     switch (tile.type) {
       case TileType.start:
+        // Switch-style corner gold glow + bold red GO arrow
         canvas.drawCircle(
-          r.center - const Offset(0, 18),
-          40,
-          Paint()..color = const Color(0x220EA5E9),
+          r.center - const Offset(0, 12),
+          54,
+          Paint()..color = const Color(0x1E0EA5E9),
         );
+        final arrowY = r.bottom - 34;
+        final arrowPath = Path()
+          ..moveTo(r.right - 28, arrowY - 6)
+          ..lineTo(r.left + 48, arrowY - 6)
+          ..lineTo(r.left + 48, arrowY - 14)
+          ..lineTo(r.left + 22, arrowY)
+          ..lineTo(r.left + 48, arrowY + 14)
+          ..lineTo(r.left + 48, arrowY + 6)
+          ..lineTo(r.right - 28, arrowY + 6)
+          ..close();
+        canvas.drawPath(
+          arrowPath.shift(const Offset(0, 2)),
+          Paint()..color = const Color(0x33000000),
+        );
+        canvas.drawPath(arrowPath, Paint()..color = const Color(0xFFDC2626));
+
         _paintText(
           canvas,
           text: 'СТАРТ',
-          center: r.center - const Offset(0, 26),
+          center: r.center - const Offset(0, 34),
           maxWidth: r.width - 20,
           style: const TextStyle(
             color: Color(0xFF0284C7),
-            fontSize: 26,
+            fontSize: 27,
             fontWeight: FontWeight.w900,
             letterSpacing: 1.5,
           ),
         );
         _paintText(
           canvas,
-          text: isMoscow
-              ? 'Въезд в Москву\n+200 млн'
-              : 'Въезд в Белый\n+200 млн',
-          center: r.center + const Offset(0, 26),
+          text: customTitle != null
+              ? '$customTitle\n+200 млн'
+              : (isMoscow
+                  ? 'Въезд в Москву\n+200 млн'
+                  : 'Въезд в Белый\n+200 млн'),
+          center: r.center + const Offset(0, 10),
           maxWidth: r.width - 18,
           style: const TextStyle(
             color: Color(0xFF0F172A),
-            fontSize: 16,
+            fontSize: 15,
             fontWeight: FontWeight.w800,
-            height: 1.2,
+            height: 1.18,
           ),
         );
 
       case TileType.jail:
         final cellRect = Rect.fromLTWH(r.right - 122, r.top + 4, 118, 118);
+        final cellRRect =
+            RRect.fromRectAndRadius(cellRect, const Radius.circular(12));
         canvas.drawRRect(
-          RRect.fromRectAndRadius(cellRect, const Radius.circular(10)),
-          Paint()..color = const Color(0xFFDBEAFE),
+          cellRRect.shift(const Offset(0, 3)),
+          Paint()..color = const Color(0x30000000),
+        );
+        canvas.drawRRect(
+          cellRRect,
+          Paint()
+            ..shader = ui.Gradient.linear(
+              cellRect.topLeft,
+              cellRect.bottomRight,
+              const <Color>[Color(0xFFFEF3C7), Color(0xFFFDE68A)],
+            ),
         );
         final barPaint = Paint()
           ..color = const Color(0xFF1E3A8A)
-          ..strokeWidth = 2.8;
+          ..strokeWidth = 3.2;
         for (var i = 1; i <= 4; i++) {
           final x = cellRect.left + i * (cellRect.width / 5);
           canvas.drawLine(
-            Offset(x, cellRect.top + 10),
-            Offset(x, cellRect.bottom - 30),
+            Offset(x, cellRect.top + 12),
+            Offset(x, cellRect.bottom - 32),
             barPaint,
           );
         }
         canvas.drawRRect(
-          RRect.fromRectAndRadius(cellRect, const Radius.circular(10)),
+          cellRRect,
           Paint()
             ..color = const Color(0xFF1E3A8A)
             ..style = PaintingStyle.stroke
-            ..strokeWidth = 2.4,
+            ..strokeWidth = 2.6,
         );
         _paintText(
           canvas,
@@ -1438,51 +1784,123 @@ class MonopolyBoardComponent extends PositionComponent {
           style: const TextStyle(
             color: Color(0xFF334155),
             fontSize: 14,
-            fontWeight: FontWeight.w700,
+            fontWeight: FontWeight.w800,
             height: 1.1,
           ),
         );
 
       case TileType.freeParking:
         canvas.drawCircle(
-          r.center - const Offset(0, 18),
-          38,
-          Paint()..color = const Color(0x2210B981),
+          r.center - const Offset(0, 14),
+          46,
+          Paint()..color = const Color(0x2410B981),
+        );
+        // Car silhouette on Switch Free Parking
+        final carBody = Rect.fromCenter(
+          center: r.center - const Offset(0, 50),
+          width: 44,
+          height: 16,
+        );
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(carBody, const Radius.circular(6)),
+          Paint()..color = const Color(0xFFEF4444),
+        );
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromCenter(
+              center: carBody.center - const Offset(0, 9),
+              width: 26,
+              height: 12,
+            ),
+            const Radius.circular(4),
+          ),
+          Paint()..color = const Color(0xFFDC2626),
         );
         _paintText(
           canvas,
           text: isMoscow ? 'ПАРК\nЗАРЯДЬЕ' : 'ПАРК\nОТДЫХА',
-          center: r.center - const Offset(0, 14),
+          center: r.center - const Offset(0, 4),
           maxWidth: r.width - 20,
           style: const TextStyle(
             color: Color(0xFF059669),
-            fontSize: 21,
+            fontSize: 20,
             fontWeight: FontWeight.w900,
-            height: 1.1,
+            height: 1.08,
           ),
         );
-        _paintText(
-          canvas,
-          text: isMoscow ? 'У стен Кремля' : 'Набережная Обши',
-          center: r.center + const Offset(0, 44),
-          maxWidth: r.width - 16,
-          style: const TextStyle(
-            color: Color(0xFF475569),
-            fontSize: 13.5,
-            fontWeight: FontWeight.w700,
-          ),
-        );
+        if (viewModel.rulesConfig.freeParkingJackpot &&
+            viewModel.freeParkingPot > 0) {
+          final potPill = Rect.fromCenter(
+            center: r.center + const Offset(0, 46),
+            width: 118,
+            height: 24,
+          );
+          canvas.drawRRect(
+            RRect.fromRectAndRadius(potPill, const Radius.circular(12)),
+            Paint()..color = const Color(0xFF059669),
+          );
+          _paintText(
+            canvas,
+            text: '+${viewModel.freeParkingPot} млн',
+            center: potPill.center,
+            maxWidth: 110,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 12.5,
+              fontWeight: FontWeight.w900,
+            ),
+          );
+        } else {
+          _paintText(
+            canvas,
+            text: isMoscow ? 'У стен Кремля' : 'Набережная Обши',
+            center: r.center + const Offset(0, 46),
+            maxWidth: r.width - 16,
+            style: const TextStyle(
+              color: Color(0xFF475569),
+              fontSize: 13.5,
+              fontWeight: FontWeight.w700,
+            ),
+          );
+        }
 
       case TileType.goToJail:
+        final sirenOn = sin(_pulseTime * 6.0) > 0;
         canvas.drawCircle(
-          r.center - const Offset(0, 18),
-          38,
+          r.center - const Offset(0, 14),
+          46,
           Paint()..color = const Color(0x22EF4444),
+        );
+        // Alternating police light bar
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromCenter(
+              center: r.center - const Offset(0, 52),
+              width: 44,
+              height: 14,
+            ),
+            const Radius.circular(7),
+          ),
+          Paint()..color = const Color(0xFF0F172A),
+        );
+        canvas.drawCircle(
+          r.center + const Offset(-10, -52),
+          6,
+          Paint()
+            ..color =
+                sirenOn ? const Color(0xFFEF4444) : const Color(0x44EF4444),
+        );
+        canvas.drawCircle(
+          r.center + const Offset(10, -52),
+          6,
+          Paint()
+            ..color =
+                !sirenOn ? const Color(0xFF38BDF8) : const Color(0x4438BDF8),
         );
         _paintText(
           canvas,
           text: 'ПАТРУЛЬ!',
-          center: r.center - const Offset(0, 22),
+          center: r.center - const Offset(0, 14),
           maxWidth: r.width - 16,
           style: const TextStyle(
             color: Color(0xFFDC2626),
@@ -1493,7 +1911,7 @@ class MonopolyBoardComponent extends PositionComponent {
         _paintText(
           canvas,
           text: 'В отдел полиции',
-          center: r.center + const Offset(0, 28),
+          center: r.center + const Offset(0, 32),
           maxWidth: r.width - 14,
           style: const TextStyle(
             color: Color(0xFF1E293B),
@@ -1566,7 +1984,7 @@ class MonopolyBoardComponent extends PositionComponent {
             ..style = PaintingStyle.stroke
             ..strokeWidth = 1.5,
         );
-        _drawBuildings(canvas, headerRect, geom.side, prop.level);
+        _drawBuildings(canvas, tile.index, headerRect, geom.side, prop.level);
       }
     } else {
       contentRect = r.deflate(8);
@@ -1577,10 +1995,10 @@ class MonopolyBoardComponent extends PositionComponent {
     Color badgeColor = const Color(0xFF0F172A);
     switch (tile.type) {
       case TileType.transport:
-        badge = 'ТРАНСПОРТ';
+        badgeIcon = Icons.directions_transit_rounded;
         badgeColor = const Color(0xFF1E3A8A);
       case TileType.utility:
-        badge = 'СЕРВИС';
+        badgeIcon = Icons.bolt_rounded;
         badgeColor = const Color(0xFF0D9488);
       case TileType.chance:
         badgeIcon = Icons.newspaper_rounded;
@@ -1589,6 +2007,7 @@ class MonopolyBoardComponent extends PositionComponent {
         badgeIcon = Icons.account_balance_rounded;
         badgeColor = const Color(0xFF0D9488);
       case TileType.tax:
+        badgeIcon = Icons.receipt_long_rounded;
         badge = 'НАЛОГ';
         badgeColor = const Color(0xFFDC2626);
       default:
@@ -1674,65 +2093,114 @@ class MonopolyBoardComponent extends PositionComponent {
 
   void _drawBuildings(
     Canvas canvas,
+    int tileIndex,
     Rect headerRect,
     TileSide side,
     int level,
   ) {
     if (level <= 0) return;
     final horizontal = side == TileSide.bottom || side == TileSide.top;
+    final animLeft = _buildingPopAnim[tileIndex] ?? 0.0;
+    final popScale =
+        animLeft > 0 ? 1.0 + sin(animLeft * pi) * 0.32 : 1.0;
 
     if (level >= 5) {
-      // Business Center (Бизнес-центр ★)
+      // 2.5D Business Center Tower (Бизнес-центр ★)
+      canvas.save();
+      canvas.translate(headerRect.center.dx, headerRect.center.dy);
+      canvas.scale(popScale, popScale);
+      canvas.translate(-headerRect.center.dx, -headerRect.center.dy);
+
       final centerRect = Rect.fromCenter(
         center: headerRect.center,
-        width: horizontal ? 34 : 20,
-        height: horizontal ? 18 : 34,
+        width: horizontal ? 36 : 21,
+        height: horizontal ? 20 : 36,
       );
       final rrect =
           RRect.fromRectAndRadius(centerRect, const Radius.circular(5));
-      canvas.drawRRect(rrect, Paint()..color = const Color(0xFF0F172A));
+      canvas.drawRRect(
+        rrect.shift(const Offset(2, 3)),
+        Paint()..color = const Color(0x66000000),
+      );
+      canvas.drawRRect(rrect, Paint()..color = const Color(0xFF991B1B));
+      final roofRect = Rect.fromCenter(
+        center: centerRect.center - const Offset(0, 2),
+        width: centerRect.width - 5,
+        height: centerRect.height - 5,
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(roofRect, const Radius.circular(3.5)),
+        Paint()..color = const Color(0xFFDC2626),
+      );
       canvas.drawRRect(
         rrect,
         Paint()
-          ..color = const Color(0xFF38BDF8)
+          ..color = const Color(0xFFFCD34D)
           ..style = PaintingStyle.stroke
           ..strokeWidth = 2,
       );
       _paintText(
         canvas,
         text: '★',
-        center: headerRect.center,
-        maxWidth: 24,
+        center: roofRect.center,
+        maxWidth: 22,
         style: const TextStyle(
-          color: Color(0xFF38BDF8),
+          color: Color(0xFFFEF08A),
           fontSize: 13,
           fontWeight: FontWeight.w900,
         ),
       );
+      canvas.restore();
       return;
     }
 
-    // 1..4 branches (Филиалы)
-    const boxSize = 14.0;
-    const gap = 4.0;
+    // 1..4 2.5D houses (Филиалы)
+    const boxSize = 15.0;
+    const gap = 3.5;
     final totalSpan = level * boxSize + (level - 1) * gap;
     for (var i = 0; i < level; i++) {
       final offset = -totalSpan / 2 + boxSize / 2 + i * (boxSize + gap);
       final center = horizontal
           ? Offset(headerRect.center.dx + offset, headerRect.center.dy)
           : Offset(headerRect.center.dx, headerRect.center.dy + offset);
-      final branchRect =
+      final isNewest = i == level - 1;
+      canvas.save();
+      if (isNewest && popScale != 1.0) {
+        canvas.translate(center.dx, center.dy);
+        canvas.scale(popScale, popScale);
+        canvas.translate(-center.dx, -center.dy);
+      }
+
+      final baseRect =
           Rect.fromCenter(center: center, width: boxSize, height: boxSize);
-      final rrect =
-          RRect.fromRectAndRadius(branchRect, const Radius.circular(3.5));
-      canvas.drawRRect(rrect, Paint()..color = const Color(0xFFF8FAFC));
+      final baseRRect =
+          RRect.fromRectAndRadius(baseRect, const Radius.circular(3.5));
       canvas.drawRRect(
-        rrect,
-        Paint()
-          ..color = const Color(0xFF0F172A)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 2,
+        baseRRect.shift(const Offset(1.5, 2.5)),
+        Paint()..color = const Color(0x55000000),
       );
+      canvas.drawRRect(baseRRect, Paint()..color = const Color(0xFF15803D));
+      final roof = Path()
+        ..moveTo(baseRect.left + 1.5, baseRect.center.dy)
+        ..lineTo(baseRect.center.dx, baseRect.top + 2)
+        ..lineTo(baseRect.right - 1.5, baseRect.center.dy)
+        ..lineTo(baseRect.right - 1.5, baseRect.bottom - 2)
+        ..lineTo(baseRect.left + 1.5, baseRect.bottom - 2)
+        ..close();
+      canvas.drawPath(roof, Paint()..color = const Color(0xFF22C55E));
+      canvas.drawRRect(
+        baseRRect,
+        Paint()
+          ..color = const Color(0xFFDCFCE7)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.4,
+      );
+      canvas.drawCircle(
+        Offset(center.dx, center.dy + 2.5),
+        1.8,
+        Paint()..color = const Color(0xFFFEF08A),
+      );
+      canvas.restore();
     }
   }
 

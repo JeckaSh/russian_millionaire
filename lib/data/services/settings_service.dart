@@ -11,6 +11,7 @@ class SettingsService extends ChangeNotifier {
   static const String _highestNetWorthKey = 'bely_monopoly_stats_best_worth_v1';
   static const String _cinematicCameraKey =
       'bely_monopoly_cinematic_camera_v1';
+  static const String _tabletop25DKey = 'russian_millionaire_tabletop_25d_v1';
   static const String _soundEnabledKey = 'russian_millionaire_sound_v1';
   static const String _hintsEnabledKey = 'russian_millionaire_hints_v1';
   static const String defaultNickname = 'Игрок';
@@ -35,6 +36,9 @@ class SettingsService extends ChangeNotifier {
 
   bool _cinematicCameraEnabled = true;
   bool get cinematicCameraEnabled => _cinematicCameraEnabled;
+
+  bool _tabletop25DEnabled = true;
+  bool get tabletop25DEnabled => _tabletop25DEnabled;
 
   bool _soundEnabled = true;
   bool get soundEnabled => _soundEnabled;
@@ -95,6 +99,8 @@ class SettingsService extends ChangeNotifier {
     _highestNetWorth = prefs.getInt(_scopedKey(_highestNetWorthKey)) ?? 0;
     _cinematicCameraEnabled =
         prefs.getBool(_scopedKey(_cinematicCameraKey)) ?? true;
+    _tabletop25DEnabled =
+        prefs.getBool(_scopedKey(_tabletop25DKey)) ?? true;
     _soundEnabled = prefs.getBool(_scopedKey(_soundEnabledKey)) ?? true;
     _hintsEnabled = prefs.getBool(_scopedKey(_hintsEnabledKey)) ?? true;
     _loaded = true;
@@ -124,6 +130,14 @@ class SettingsService extends ChangeNotifier {
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_scopedKey(_cinematicCameraKey), enabled);
+  }
+
+  Future<void> setTabletop25DEnabled(bool enabled) async {
+    if (_tabletop25DEnabled == enabled) return;
+    _tabletop25DEnabled = enabled;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_scopedKey(_tabletop25DKey), enabled);
   }
 
   Future<void> setSoundEnabled(bool enabled) async {
@@ -180,6 +194,7 @@ class SettingsService extends ChangeNotifier {
         'matchesWon': _matchesWon,
         'highestNetWorth': _highestNetWorth,
         'cinematicCameraEnabled': _cinematicCameraEnabled,
+        'tabletop25DEnabled': _tabletop25DEnabled,
         'soundEnabled': _soundEnabled,
         'hintsEnabled': _hintsEnabled,
       };
@@ -206,6 +221,8 @@ class SettingsService extends ChangeNotifier {
     _highestNetWorth = (json['highestNetWorth'] as int?) ?? _highestNetWorth;
     _cinematicCameraEnabled =
         (json['cinematicCameraEnabled'] as bool?) ?? _cinematicCameraEnabled;
+    _tabletop25DEnabled =
+        (json['tabletop25DEnabled'] as bool?) ?? _tabletop25DEnabled;
     _soundEnabled = (json['soundEnabled'] as bool?) ?? _soundEnabled;
     _hintsEnabled = (json['hintsEnabled'] as bool?) ?? _hintsEnabled;
 
@@ -215,6 +232,10 @@ class SettingsService extends ChangeNotifier {
     await prefs.setBool(
       _scopedKey(_cinematicCameraKey),
       _cinematicCameraEnabled,
+    );
+    await prefs.setBool(
+      _scopedKey(_tabletop25DKey),
+      _tabletop25DEnabled,
     );
     await prefs.setBool(_scopedKey(_soundEnabledKey), _soundEnabled);
     await prefs.setBool(_scopedKey(_hintsEnabledKey), _hintsEnabled);

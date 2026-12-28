@@ -1687,7 +1687,7 @@ class _MultiplayerLobbyViewState extends State<MultiplayerLobbyView> {
   Widget _buildSlotRow(MultiplayerService mp, LobbySlot slot) {
     final isMe = slot.peerId != null && slot.peerId == mp.peerId;
     final roleLabel = slot.isBot
-        ? 'ИИ-соперник'
+        ? 'ИИ (${slot.difficulty.label})'
         : slot.isHost
             ? (isMe ? 'Ведущий (вы)' : 'Ведущий комнаты')
             : (isMe ? 'Вы (онлайн)' : 'Игрок онлайн');
@@ -1787,6 +1787,54 @@ class _MultiplayerLobbyViewState extends State<MultiplayerLobbyView> {
               ],
             ),
           ),
+          if (mp.isHost && slot.isBot)
+            PopupMenuButton<BotDifficulty>(
+              tooltip: 'Сложность ИИ',
+              onSelected: (d) => mp.updateBotDifficulty(slot.slotId, d),
+              itemBuilder: (context) => BotDifficulty.values
+                  .map(
+                    (d) => PopupMenuItem<BotDifficulty>(
+                      value: d,
+                      child: Text(
+                        d.label,
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  )
+                  .toList(),
+              child: Container(
+                margin: const EdgeInsets.only(right: 4),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                decoration: BoxDecoration(
+                  color: AppTheme.surfaceCard,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: Colors.white12),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Text(
+                      slot.difficulty.label,
+                      style: const TextStyle(
+                        fontSize: 10.8,
+                        fontWeight: FontWeight.w700,
+                        color: AppTheme.goldLight,
+                      ),
+                    ),
+                    const SizedBox(width: 2),
+                    const Icon(
+                      Icons.expand_more_rounded,
+                      size: 13,
+                      color: AppTheme.goldLight,
+                    ),
+                  ],
+                ),
+              ),
+            ),
           if (mp.isHost && !slot.isHost)
             IconButton(
               tooltip: slot.isBot ? 'Убрать бота' : 'Исключить игрока',
